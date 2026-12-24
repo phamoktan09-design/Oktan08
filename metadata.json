@@ -1,0 +1,6 @@
+{
+  "name": "UNO Arena Pro",
+  "description": "Web game UNO đa biến thể (Classic, No Mercy, Flip!, All Wild!, Hỗn Loạn 99+) với chơi mạng P2P PeerJS qua LAN/Online, Bot AI thông minh và hiệu ứng cinematic 60fps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

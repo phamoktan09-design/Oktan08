@@ -1,0 +1,225 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Fredoka", "Be Vietnam Pro", system-ui, sans-serif;
+  --font-sans: "Be Vietnam Pro", system-ui, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    height: 100dvh;
+    width: 100%;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    touch-action: manipulation;
+  }
+
+  button {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Felt Arena Backgrounds */
+.arena-felt-light {
+  background:
+    radial-gradient(ellipse 68% 58% at 50% 46%, rgba(26, 158, 132, 0.42) 0%, rgba(15, 110, 92, 0.92) 38%, rgba(6, 59, 50, 0.98) 72%, #031d19 100%);
+  transition: background 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.arena-felt-light::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 20% 15%, rgba(255, 224, 150, 0.08) 0%, transparent 40%),
+    radial-gradient(circle at 80% 85%, rgba(0, 0, 0, 0.35) 0%, transparent 50%),
+    repeating-radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.015) 0px, rgba(255, 255, 255, 0.015) 2px, transparent 2px, transparent 6px);
+}
+
+.arena-felt-dark {
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 46%, rgba(92, 27, 173, 0.55) 0%, rgba(43, 16, 85, 0.94) 38%, rgba(13, 5, 33, 0.98) 74%, #05020c 100%);
+  transition: background 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.arena-felt-dark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(0, 229, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 46, 147, 0.045) 1px, transparent 1px);
+  background-size: 42px 42px;
+  mask-image: radial-gradient(ellipse 78% 72% at 50% 50%, black 30%, transparent 95%);
+}
+
+/* Wild animated conic surface */
+.uno-wild-bg {
+  background: conic-gradient(
+    from 215deg,
+    #e53935 0deg 90deg,
+    #1e88e5 90deg 180deg,
+    #2e9e45 180deg 270deg,
+    #fbc02d 270deg 360deg
+  );
+}
+
+.uno-wild-dark-bg {
+  background: conic-gradient(
+    from 215deg,
+    #ff2e93 0deg 90deg,
+    #00e5ff 90deg 180deg,
+    #9c27b0 180deg 270deg,
+    #ff6d00 270deg 360deg
+  );
+}
+
+/* Mythic +99 Card Surface */
+.uno-mythic-bg {
+  background: radial-gradient(circle at 30% 25%, #8f0815 0%, #440309 48%, #160206 100%);
+  box-shadow:
+    0 0 0 2.5px #ffd000,
+    0 0 18px rgba(255, 30, 56, 0.72),
+    0 0 32px rgba(255, 208, 0, 0.32),
+    0 12px 24px rgba(0, 0, 0, 0.65);
+  animation: mythicPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes mythicPulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 2.5px #ffd000,
+      0 0 16px rgba(255, 30, 56, 0.65),
+      0 0 28px rgba(255, 208, 0, 0.25),
+      0 10px 22px rgba(0, 0, 0, 0.65);
+  }
+  50% {
+    box-shadow:
+      0 0 0 3px #ffe566,
+      0 0 26px rgba(255, 45, 70, 0.95),
+      0 0 42px rgba(255, 208, 0, 0.55),
+      0 12px 26px rgba(0, 0, 0, 0.72);
+  }
+}
+
+/* Card glossy sheen sweep */
+.card-sheen {
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.28) 45%,
+    rgba(255, 255, 255, 0.06) 55%,
+    transparent 75%
+  );
+  transform: translateX(-110%);
+  transition: transform 0.55s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.group:hover .card-sheen {
+  transform: translateX(110%);
+}
+
+/* Direction ring spin */
+@keyframes ringSpinCW {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes ringSpinCCW {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+.ring-cw {
+  animation: ringSpinCW 14s linear infinite;
+}
+
+.ring-ccw {
+  animation: ringSpinCCW 14s linear infinite;
+}
+
+/* Screen shake levels */
+@keyframes shakeLight {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-4px, 2px, 0); }
+  40% { transform: translate3d(4px, -3px, 0); }
+  60% { transform: translate3d(-3px, -2px, 0); }
+  80% { transform: translate3d(3px, 2px, 0); }
+}
+
+@keyframes shakeHeavy {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  12% { transform: translate3d(-11px, 6px, 0) rotate(-0.8deg); }
+  25% { transform: translate3d(10px, -8px, 0) rotate(0.9deg); }
+  38% { transform: translate3d(-9px, -6px, 0) rotate(-0.7deg); }
+  52% { transform: translate3d(8px, 7px, 0) rotate(0.6deg); }
+  66% { transform: translate3d(-6px, 4px, 0) rotate(-0.4deg); }
+  80% { transform: translate3d(5px, -4px, 0) rotate(0.3deg); }
+}
+
+@keyframes shakeMythic {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  8% { transform: translate3d(-18px, 10px, 0) rotate(-1.5deg); }
+  18% { transform: translate3d(17px, -13px, 0) rotate(1.6deg); }
+  28% { transform: translate3d(-15px, -11px, 0) rotate(-1.3deg); }
+  40% { transform: translate3d(14px, 12px, 0) rotate(1.1deg); }
+  54% { transform: translate3d(-11px, 8px, 0) rotate(-0.9deg); }
+  68% { transform: translate3d(9px, -7px, 0) rotate(0.7deg); }
+  82% { transform: translate3d(-5px, 4px, 0) rotate(-0.4deg); }
+}
+
+.shake-light {
+  animation: shakeLight 0.28s ease-out;
+}
+
+.shake-heavy {
+  animation: shakeHeavy 0.48s ease-out;
+}
+
+.shake-mythic {
+  animation: shakeMythic 0.72s ease-out;
+}
+
+/* Custom thin scrollbars */
+.hand-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+.hand-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.hand-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring-cw,
+  .ring-ccw,
+  .uno-mythic-bg,
+  .shake-light,
+  .shake-heavy,
+  .shake-mythic {
+    animation: none !important;
+  }
+}

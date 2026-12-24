@@ -1,0 +1,721 @@
+import { chooseBotAction } from './botAI';
+import {
+  buildAllWildDeck,
+  buildClassicDeck,
+  buildDeckForRules,
+  buildFlipDeck,
+  buildNoMercyDeck,
+  getActiveFace,
+  getPresetRules,
+} from './decks';
+import {
+  applyAction,
+  canPlayCard,
+  countTotalCards,
+  createLobbyState,
+  getPlayableCards,
+  sanitizeStateForPlayer,
+  startNewRound,
+} from './gameEngine';
+import { Card, GameState, PresetId, RNG, RulesConfig } from './types';
+
+export interface TestResult {
+  id: number;
+  name: string;
+  passed: boolean;
+  durationMs: number;
+  details: string;
+}
+
+export interface SuiteSummary {
+  results: TestResult[];
+  passedCount: number;
+  failedCount: number;
+  totalDurationMs: number;
+  fuzzGamesRun: number;
+  fuzzTotalMoves: number;
+}
+
+function makeSeededRng(seed: number): RNG {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function assert(cond: unknown, msg: string): void {
+  if (!cond) {
+    throw new Error(msg);
+  }
+}
+
+function makeBaseState(rules: RulesConfig, playerCount: number): GameState {
+  const s = createLobbyState('TEST', { id: 'p0', name: 'P0', avatarId: 0 }, rules);
+  for (let i = 1; i < playerCount; i++) {
+    s.players.push({
+      id: `p${i}`,
+      name: `P${i}`,
+      avatarId: i % 8,
+      isBot: true,
+      isHost: false,
+      connected: true,
+      hand: [],
+      score: 0,
+      calledUno: false,
+      unoVulnerable: false,
+      isEliminated: false,
+    });
+  }
+  const started = startNewRound(s, makeSeededRng(42));
+  return started.state;
+}
+
+function setCard(id: string, color: Card['light']['color'], kind: Card['light']['kind'], value?: number, drawCount?: number): Card {
+  return {
+    id,
+    light: { color, kind, value, drawCount, isMythic: kind === 'wild_99' },
+  };
+}
+
+function resetHandsForTest(state: GameState, hands: Card[][], topCard: Card, activeColor: GameState['activeColor']): GameState {
+  state.players.forEach((p, idx) => {
+    p.hand = hands[idx] ? hands[idx].slice() : [];
+    p.calledUno = false;
+    p.unoVulnerable = false;
+    p.isEliminated = false;
+  });
+  state.discardPile = [topCard];
+  state.lastPlayedCard = topCard;
+  state.activeColor = activeColor;
+  state.currentPlayerIndex = 0;
+  state.direction = 1;
+  state.pendingAction = null;
+  state.pendingDraw = null;
+  state.drawnTogether = null;
+  state.drawnPlayableCardId = null;
+  state.phase = 'playing';
+  state.deckTotalCount = countTotalCards(state);
+  return state;
+}
+
+export function runAllSelfTests(): SuiteSummary {
+  const suiteStart = performance.now();
+  let fuzzGamesRun = 0;
+  let fuzzTotalMoves = 0;
+
+  const tests: Array<{ id: number; name: string; fn: () => string }> = [
+    {
+      id: 1,
+      name: 'Bộ bài chuẩn (Classic 112, No Mercy 168, Flip! 112 đôi, All Wild! 112 & mở rộng)',
+      fn: () => {
+        let i = 0;
+        const idGen = () => `t${++i}`;
+        const classic = buildClassicDeck(idGen);
+        assert(classic.length === 112, `Classic phải là 112 lá, nhận ${classic.length}`);
+        const noMercy = buildNoMercyDeck(idGen);
+        assert(noMercy.length === 168, `No Mercy phải là 168 lá, nhận ${noMercy.length}`);
+        const flip = buildFlipDeck(idGen, makeSeededRng(7));
+        assert(flip.length === 112, `Flip! phải là 112 lá, nhận ${flip.length}`);
+        assert(flip.every((c) => Boolean(c.dark)), 'Flip! thiếu mặt dark');
+        const allWild = buildAllWildDeck(idGen);
+        assert(allWild.length === 112, `All Wild! phải là 112 lá, nhận ${allWild.length}`);
+        const chaosRules = getPresetRules('chaos_99');
+        const chaosDeck = buildDeckForRules(chaosRules, makeSeededRng(9));
+        assert(chaosDeck.some((c) => c.light.kind === 'wild_99'), 'Chaos thiếu wild_99');
+        assert(chaosDeck.some((c) => c.light.kind === 'wild_no_u'), 'Chaos thiếu wild_no_u');
+        assert(chaosDeck.some((c) => c.light.kind === 'wild_drawn_together'), 'Chaos thiếu drawn_together');
+        assert(chaosDeck.some((c) => c.light.kind === 'wild_point_taken'), 'Chaos thiếu point_taken');
+        return `112 / 168 / 112 đôi / 112 / Chaos ${chaosDeck.length} lá`;
+      },
+    },
+    {
+      id: 2,
+      name: 'Kiểm tra hợp lệ (màu / số / ký hiệu / Wild / Force Play)',
+      fn: () => {
+        const rules = getPresetRules('classic');
+        rules.forcePlay = true;
+        const state = makeBaseState(rules, 2);
+        const r5 = setCard('r5', 'red', 'number', 5);
+        const b5 = setCard('b5', 'blue', 'number', 5);
+        const g9 = setCard('g9', 'green', 'number', 9);
+        const wild = setCard('w1', 'wild', 'wild');
+        resetHandsForTest(state, [[b5, g9, wild], [setCard('y1', 'yellow', 'number', 1)]], r5, 'red');
+        assert(canPlayCard(state, 'p0', b5), 'Cùng số 5 phải đánh được');
+        assert(!canPlayCard(state, 'p0', g9), 'Khác màu khác số không đánh được');
+        assert(canPlayCard(state, 'p0', wild), 'Wild luôn đánh được');
+        const forceRes = applyAction(state, { type: 'DRAW_CARD', playerId: 'p0' });
+        assert(Boolean(forceRes.error), 'Force Play phải chặn rút khi còn lá hợp lệ');
+        return 'Khớp màu/số/Wild & khóa rút Force Play chính xác';
+      },
+    },
+    {
+      id: 3,
+      name: 'Edge-case 2 người (Reverse, Skip, +2 & Wild Reverse +4 phản về chính mình)',
+      fn: () => {
+        const rules = getPresetRules('no_mercy');
+        let s = makeBaseState(rules, 2);
+        const rev = setCard('rev', 'red', 'reverse');
+        const skip = setCard('skp', 'red', 'skip');
+        const r5 = setCard('top', 'red', 'number', 5);
+        resetHandsForTest(s, [[rev, skip, setCard('k1', 'green', 'number', 1)], [setCard('o1', 'blue', 'number', 1)]], r5, 'red');
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'rev' }).state;
+        assert(s.currentPlayerIndex === 0, '2 người đánh Reverse phải quay lại lượt p0');
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'skp' }).state;
+        assert(s.currentPlayerIndex === 0, '2 người đánh Skip phải quay lại lượt p0');
+
+        // Wild Reverse Draw 4 in 2p -> reflects back to caster (p0) who can stack-defend!
+        const wr4 = setCard('wr4', 'wild', 'wild_reverse_draw4', undefined, 4);
+        const d6 = setCard('d6', 'wild', 'wild_draw6', undefined, 6);
+        resetHandsForTest(s, [[wr4, d6, setCard('keep', 'yellow', 'number', 7)], [setCard('o2', 'blue', 'number', 2), setCard('o3', 'green', 'number', 3)]], r5, 'red');
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'wr4', chosenColor: 'blue' }).state;
+        assert(s.currentPlayerIndex === 0, 'Wild Reverse +4 ở 2 người phải phản về chính p0');
+        assert(s.pendingDraw?.amount === 4, 'Stack phải là +4');
+        assert(canPlayCard(s, 'p0', d6), 'p0 phải được phép stack đỡ bằng +6');
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'd6', chosenColor: 'green' }).state;
+        assert(s.pendingDraw?.amount === 10 && s.currentPlayerIndex === 1, 'Stack lên +10 chuyển sang p1');
+        return 'Reverse/Skip đi tiếp & Wild Reverse +4 tự phản + đỡ stack thành công';
+      },
+    },
+    {
+      id: 4,
+      name: 'Stacking (Tắt / Cùng loại / No Mercy >=) & chặn Color Roulette',
+      fn: () => {
+        const offRules = getPresetRules('classic');
+        let s = makeBaseState(offRules, 3);
+        const d2a = setCard('d2a', 'red', 'draw2', undefined, 2);
+        const d2b = setCard('d2b', 'blue', 'draw2', undefined, 2);
+        const d4 = setCard('d4', 'green', 'draw4', undefined, 4);
+        const rou = setCard('rou', 'wild', 'wild_color_roulette');
+        resetHandsForTest(s, [[d2a, setCard('x1', 'red', 'number', 1)], [d2b, d4, rou], [setCard('x2', 'yellow', 'number', 2)]], setCard('t', 'red', 'number', 3), 'red');
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'd2a' }).state;
+        assert(!canPlayCard(s, 'p1', d2b), 'Stacking Tắt không được đè +2');
+
+        s.rules.stacking = 'same_type';
+        assert(canPlayCard(s, 'p1', d2b), 'Same Type phải cho phép +2 đè +2');
+        assert(!canPlayCard(s, 'p1', d4), 'Same Type không cho phép +4 đè +2');
+        assert(!canPlayCard(s, 'p1', rou), 'Color Roulette không bao giờ stack');
+
+        s.rules.stacking = 'no_mercy';
+        assert(canPlayCard(s, 'p1', d4), 'No Mercy phải cho phép +4 đè +2');
+        assert(!canPlayCard(s, 'p1', rou), 'No Mercy cũng cấm Color Roulette stack');
+
+        // Verify Wild +4 stacks cleanly under same_type even if wildDraw4Challenge is accidentally true
+        const stSame = getPresetRules('classic');
+        stSame.stacking = 'same_type';
+        stSame.wildDraw4Challenge = true;
+        let s4 = makeBaseState(stSame, 3);
+        const w4a = setCard('w4a', 'wild', 'wild_draw4', undefined, 4);
+        const w4b = setCard('w4b', 'wild', 'wild_draw4', undefined, 4);
+        const wr4 = setCard('wr4', 'wild', 'wild_reverse_draw4', undefined, 4);
+        const d4c = setCard('d4c', 'blue', 'draw4', undefined, 4);
+        resetHandsForTest(
+          s4,
+          [
+            [w4a, setCard('k0', 'red', 'number', 1)],
+            [w4b, setCard('k1', 'blue', 'number', 2)],
+            [d4c, wr4, setCard('k2', 'yellow', 'number', 3)],
+          ],
+          setCard('t4', 'red', 'number', 5),
+          'red'
+        );
+        s4 = applyAction(s4, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w4a', chosenColor: 'green' }).state;
+        assert(!s4.pendingAction, 'Bật Cộng dồn same_type thì +4 KHÔNG được mở Challenge chặn stack');
+        assert(s4.pendingDraw?.amount === 4 && s4.currentPlayerIndex === 1, '+4 đầu tiên phải tạo stack +4 chuyển sang p1');
+        assert(canPlayCard(s4, 'p1', w4b), 'Same Type phải cho phép Wild +4 đè Wild +4');
+        s4 = applyAction(s4, { type: 'PLAY_CARD', playerId: 'p1', cardId: 'w4b', chosenColor: 'blue' }).state;
+        assert(s4.pendingDraw?.amount === 8 && s4.currentPlayerIndex === 2, 'Stack Wild +4 + Wild +4 phải lên +8');
+        assert(canPlayCard(s4, 'p2', d4c) && canPlayCard(s4, 'p2', wr4), 'Draw 4 màu & Wild Reverse +4 đều phải đè được Wild +4');
+        s4 = applyAction(s4, { type: 'PLAY_CARD', playerId: 'p2', cardId: 'd4c' }).state;
+        assert(s4.pendingDraw?.amount === 12 && s4.currentPlayerIndex === 0, 'Stack +4 tiếp phải lên +12');
+
+        // Verify sanitizeStateForPlayer hides challenge guilt truth
+        const sCh = makeBaseState(getPresetRules('classic'), 2);
+        resetHandsForTest(
+          sCh,
+          [
+            [setCard('cw4', 'wild', 'wild_draw4', undefined, 4), setCard('cr2', 'red', 'number', 2)],
+            [setCard('cb1', 'blue', 'number', 1)],
+          ],
+          setCard('cr5', 'red', 'number', 5),
+          'red'
+        );
+        const afterCh = applyAction(sCh, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'cw4', chosenColor: 'green' }).state;
+        const chView = sanitizeStateForPlayer(afterCh, 'p1');
+        assert(chView.pendingAction?.type === 'challenge_w4' && chView.pendingAction.guilty === false, 'sanitizeStateForPlayer không được lộ kết quả guilty trước khi thách đấu');
+
+        return 'Đúng cả 3 chế độ Stacking (gồm +4 đè +4/+12) & khóa Roulette';
+      },
+    },
+    {
+      id: 5,
+      name: 'Wild NO U phản nguyên stack & đổi màu mới',
+      fn: () => {
+        const rules = getPresetRules('chaos_99');
+        let s = makeBaseState(rules, 3);
+        const d10 = setCard('d10', 'wild', 'wild_draw10', undefined, 10);
+        const nou = setCard('nou', 'wild', 'wild_no_u');
+        resetHandsForTest(s, [[d10, setCard('a', 'red', 'number', 1)], [nou, setCard('b', 'blue', 'number', 2)], [setCard('c', 'green', 'number', 3)]], setCard('top', 'red', 'number', 4), 'red');
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'd10', chosenColor: 'red' }).state;
+        assert(s.pendingDraw?.amount === 10 && s.currentPlayerIndex === 1, 'p1 đang dính +10');
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p1', cardId: 'nou', chosenColor: 'yellow' }).state;
+        assert(s.pendingDraw?.amount === 10, 'NO U phải giữ nguyên stack +10');
+        assert(s.currentPlayerIndex === 0, 'NO U phải phản thẳng về p0');
+        assert(s.activeColor === 'yellow', 'NO U phải đổi màu sang Vàng');
+        return 'Dội nguyên +10 về kẻ đánh và đổi sang Vàng';
+      },
+    },
+    {
+      id: 6,
+      name: 'Wild +4 Challenge (đánh láo +4 vs bắt oan +6)',
+      fn: () => {
+        const rules = getPresetRules('classic');
+        // Guilty case (has matching red card)
+        let s = makeBaseState(rules, 2);
+        resetHandsForTest(
+          s,
+          [
+            [setCard('w4', 'wild', 'wild_draw4', undefined, 4), setCard('r2', 'red', 'number', 2)],
+            [setCard('b1', 'blue', 'number', 1), setCard('b2', 'blue', 'number', 2)],
+          ],
+          setCard('r5', 'red', 'number', 5),
+          'red'
+        );
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w4', chosenColor: 'green' }).state;
+        assert(s.pendingAction?.type === 'challenge_w4' && s.pendingAction.guilty === true, 'Phải phát hiện đánh láo');
+        const guiltyRes = applyAction(s, { type: 'CHALLENGE_W4', playerId: 'p1', challenge: true });
+        s = guiltyRes.state;
+        const guiltyReveal = guiltyRes.events.find((e) => e.type === 'CHALLENGE_REVEAL');
+        assert(guiltyReveal && guiltyReveal.guilty && guiltyReveal.offendingCardIds.includes('r2'), 'CHALLENGE_REVEAL phải đánh dấu đúng lá phạm luật r2');
+        assert(s.players[0].hand.length === 5, `Đánh láo phải rút +4 (1+4=5), nhận ${s.players[0].hand.length}`);
+        assert(s.currentPlayerIndex === 1, 'Thách đúng thì p1 giữ lượt');
+
+        // Guilty with 15 cards -> reveal capped at 12 AND still includes offending red card!
+        let sBig = makeBaseState(rules, 2);
+        const bigHand = [
+          setCard('w4b', 'wild', 'wild_draw4', undefined, 4),
+          ...Array.from({ length: 13 }, (_, i) => setCard(`bf${i}`, 'blue', 'number', i % 10)),
+          setCard('r_late', 'red', 'number', 9),
+        ];
+        resetHandsForTest(sBig, [bigHand, [setCard('y1', 'yellow', 'number', 1)]], setCard('r5b', 'red', 'number', 5), 'red');
+        sBig = applyAction(sBig, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w4b', chosenColor: 'green' }).state;
+        const bigRevealRes = applyAction(sBig, { type: 'CHALLENGE_W4', playerId: 'p1', challenge: true });
+        const bigRev = bigRevealRes.events.find((e) => e.type === 'CHALLENGE_REVEAL');
+        assert(
+          bigRev && bigRev.revealedCards.length === 12 && bigRev.offendingCardIds.includes('r_late') && bigRev.hiddenCount === 2,
+          'Tay >12 lá phải giới hạn hiển thị 12 lá và luôn kèm lá phạm luật'
+        );
+
+        // Innocent case (NO red card)
+        let s2 = makeBaseState(rules, 2);
+        resetHandsForTest(
+          s2,
+          [
+            [setCard('w4', 'wild', 'wild_draw4', undefined, 4), setCard('g2', 'green', 'number', 2)],
+            [setCard('b1', 'blue', 'number', 1), setCard('b2', 'blue', 'number', 2)],
+          ],
+          setCard('r5', 'red', 'number', 5),
+          'red'
+        );
+        s2 = applyAction(s2, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w4', chosenColor: 'green' }).state;
+        assert(s2.pendingAction?.type === 'challenge_w4' && s2.pendingAction.guilty === false, 'Không có màu đỏ là hợp lệ');
+        const innRes = applyAction(s2, { type: 'CHALLENGE_W4', playerId: 'p1', challenge: true });
+        s2 = innRes.state;
+        const innReveal = innRes.events.find((e) => e.type === 'CHALLENGE_REVEAL');
+        assert(innReveal && !innReveal.guilty && innReveal.offendingCardIds.length === 0, 'CHALLENGE_REVEAL trong sạch không có lá phạm luật');
+        assert(s2.players[1].hand.length === 8, `Bắt oan phải rút +6 (2+6=8), nhận ${s2.players[1].hand.length}`);
+        return 'Đánh láo +4, bắt oan +6 & CHALLENGE_REVEAL (tối đa 12 lá) chuẩn';
+      },
+    },
+    {
+      id: 7,
+      name: "7's Swap & 0's Pass bảo toàn tổng số lá",
+      fn: () => {
+        const rules = getPresetRules('no_mercy');
+        let s = makeBaseState(rules, 3);
+        const c7 = setCard('r7', 'red', 'number', 7);
+        const c0 = setCard('r0', 'red', 'number', 0);
+        resetHandsForTest(
+          s,
+          [
+            [c7, setCard('a1', 'blue', 'number', 1), setCard('a2', 'blue', 'number', 2)],
+            [setCard('b1', 'green', 'number', 3)],
+            [c0, setCard('c1', 'yellow', 'number', 4)],
+          ],
+          setCard('top', 'red', 'number', 5),
+          'red'
+        );
+        const totalBefore = countTotalCards(s);
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'r7', targetId: 'p1' }).state;
+        assert(s.players[0].hand.length === 1 && s.players[1].hand.length === 2, '7 Swap đổi sai tay bài');
+        assert(s.players[0].unoVulnerable, 'Đổi trúng tay còn 1 lá phải bật UNO vulnerable');
+        assert(countTotalCards(s) === totalBefore, 'Mất bài khi Swap 7');
+
+        s.currentPlayerIndex = 2;
+        s.activeColor = 'red';
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p2', cardId: 'r0' }).state;
+        assert(countTotalCards(s) === totalBefore, 'Mất bài khi Pass 0');
+        return `Bảo toàn nguyên vẹn ${totalBefore} lá & kiểm tra UNO sau swap`;
+      },
+    },
+    {
+      id: 8,
+      name: 'Discard All (xả sạch cùng màu & chốt thắng)',
+      fn: () => {
+        const rules = getPresetRules('no_mercy');
+        let s = makeBaseState(rules, 2);
+        const da = setCard('da', 'red', 'discard_all');
+        const r1 = setCard('r1', 'red', 'number', 1);
+        const r2 = setCard('r2', 'red', 'number', 2);
+        resetHandsForTest(s, [[da, r1, r2], [setCard('b5', 'blue', 'number', 5)]], setCard('top', 'red', 'number', 9), 'red');
+        const totalBefore = countTotalCards(s);
+        const res = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'da' });
+        s = res.state;
+        assert(s.players[0].hand.length === 0, 'Phải bỏ sạch cả 3 lá đỏ');
+        assert(s.phase === 'round_end' || s.phase === 'game_over', 'Hết bài bằng Discard All phải thắng ván');
+        assert(countTotalCards(s) === totalBefore, 'Mất bài sau Discard All');
+        return 'Xả đúng 2 lá cùng màu & chốt thắng tức thì';
+      },
+    },
+    {
+      id: 9,
+      name: 'Color Roulette (Wild không dừng vòng lặp)',
+      fn: () => {
+        const rules = getPresetRules('no_mercy');
+        let s = makeBaseState(rules, 2);
+        resetHandsForTest(
+          s,
+          [[setCard('rou', 'wild', 'wild_color_roulette'), setCard('x', 'blue', 'number', 1)], [setCard('y', 'green', 'number', 2)]],
+          setCard('top', 'red', 'number', 1),
+          'red'
+        );
+        // Set drawPile (popped from end): green -> wild -> blue (match!)
+        s.drawPile = [
+          setCard('end', 'red', 'number', 9),
+          setCard('match', 'blue', 'number', 4),
+          setCard('wild_mid', 'wild', 'wild'),
+          setCard('miss', 'green', 'number', 3),
+        ];
+        s.deckTotalCount = countTotalCards(s);
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'rou' }).state;
+        assert(s.pendingAction?.type === 'choose_color' && s.pendingAction.playerId === 'p1', 'Nạn nhân p1 phải chọn màu');
+        s = applyAction(s, { type: 'CHOOSE_COLOR', playerId: 'p1', color: 'blue' }).state;
+        assert(s.players[1].hand.length === 4, `p1 phải rút miss + wild_mid + match (1+3=4), nhận ${s.players[1].hand.length}`);
+        return 'Wild giữa đường không dừng, trúng Xanh dương mới dừng (+3 lá)';
+      },
+    },
+    {
+      id: 10,
+      name: 'UNO Flip! lật 2 mặt (light ↔ dark) & cập nhật màu đỉnh',
+      fn: () => {
+        const rules = getPresetRules('flip');
+        let s = makeBaseState(rules, 2);
+        const flipCard: Card = {
+          id: 'fl1',
+          light: { color: 'red', kind: 'flip' },
+          dark: { color: 'teal', kind: 'flip' },
+        };
+        const topCard: Card = {
+          id: 't1',
+          light: { color: 'red', kind: 'number', value: 4 },
+          dark: { color: 'pink', kind: 'number', value: 8 },
+        };
+        resetHandsForTest(s, [[flipCard, { id: 'k', light: { color: 'blue', kind: 'number', value: 2 }, dark: { color: 'purple', kind: 'draw5', drawCount: 5 } }], [topCard]], topCard, 'red');
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'fl1' }).state;
+        assert(s.side === 'dark', 'Phải lật sang mặt dark');
+        assert(s.activeColor === 'teal', `Màu đỉnh mới phải là teal, nhận ${s.activeColor}`);
+        return 'Chuyển mượt light → dark & đổi màu đỉnh thành Teal';
+      },
+    },
+    {
+      id: 11,
+      name: 'Drawn Together & Point Taken (liên kết rút & hủy liên kết)',
+      fn: () => {
+        const rules = getPresetRules('chaos_99');
+        let s = makeBaseState(rules, 3);
+        resetHandsForTest(
+          s,
+          [
+            [setCard('dt', 'wild', 'wild_drawn_together'), setCard('pt', 'wild', 'wild_point_taken')],
+            [setCard('p1a', 'blue', 'number', 2), setCard('p1b', 'blue', 'number', 3)],
+            [setCard('p2a', 'green', 'number', 4)],
+          ],
+          setCard('top', 'red', 'number', 1),
+          'red'
+        );
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'dt', targetId: 'p1', secondTargetId: 'p2' }).state;
+        assert(s.drawnTogether?.playerA === 'p1' && s.drawnTogether?.playerB === 'p2', 'Phải liên kết p1-p2');
+        const p2Before = s.players[2].hand.length;
+        // Force p1 to draw via normal draw
+        s.currentPlayerIndex = 1;
+        s.drawPile.push(setCard('dr1', 'yellow', 'number', 9), setCard('dr2', 'yellow', 'number', 8));
+        s = applyAction(s, { type: 'DRAW_CARD', playerId: 'p1' }).state;
+        assert(s.players[2].hand.length > p2Before, 'p2 liên kết phải rút cùng số lá với p1');
+
+        // Point Taken clears link!
+        s.currentPlayerIndex = 0;
+        s.pendingAction = null;
+        s.drawnPlayableCardId = null;
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'pt' }).state;
+        assert(s.drawnTogether === null, 'Point Taken phải gỡ liên kết Drawn Together');
+        s = applyAction(s, { type: 'POINT_TAKEN_VOTE', playerId: 'p0', targetId: 'p1' }).state;
+        s = applyAction(s, { type: 'POINT_TAKEN_VOTE', playerId: 'p1', targetId: 'p2' }).state;
+        s = applyAction(s, { type: 'POINT_TAKEN_VOTE', playerId: 'p2', targetId: 'p1' }).state;
+        assert(s.pendingAction === null, 'Hoàn tất bình chọn Point Taken');
+        return 'Liên kết rút chia sẻ chuẩn & Point Taken gỡ dây sạch';
+      },
+    },
+    {
+      id: 12,
+      name: 'Mercy Rule (KO 25 lá, trả bài về chồng, thắng +250đ)',
+      fn: () => {
+        const rules = getPresetRules('no_mercy');
+        rules.mercyThreshold = 25;
+        let s = makeBaseState(rules, 2);
+        const p1Cards = Array.from({ length: 22 }, (_, i) => setCard(`m${i}`, 'blue', 'number', i % 10));
+        resetHandsForTest(s, [[setCard('d4', 'red', 'draw4', undefined, 4), setCard('k', 'red', 'number', 1)], p1Cards], setCard('top', 'red', 'number', 5), 'red');
+        const totalBefore = countTotalCards(s);
+        s = applyAction(s, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'd4' }).state;
+        s = applyAction(s, { type: 'DRAW_CARD', playerId: 'p1' }).state;
+        assert(s.players[1].isEliminated, 'p1 cầm >= 25 lá phải bị KO');
+        assert(s.roundResult?.winnerId === 'p0' && s.roundResult?.koBonus === 250, 'Người cuối phải thắng kèm bonus +250đ');
+        assert(countTotalCards(s) === totalBefore, 'Bài của người KO phải trả đủ về chồng bài');
+        return `KO đúng ngưỡng 25 lá, bonus +250đ & bảo toàn ${totalBefore} lá`;
+      },
+    },
+    {
+      id: 13,
+      name: 'WILD +99 Chaos & chống lặp vô tận (Mercy ON / OFF / NO U / +99)',
+      fn: () => {
+        // Mercy ON -> instant KO
+        const rOn = getPresetRules('chaos_99');
+        rOn.mercyThreshold = 25;
+        let s1 = makeBaseState(rOn, 2);
+        resetHandsForTest(s1, [[setCard('w99', 'wild', 'wild_99', undefined, 99), setCard('k', 'red', 'number', 1)], [setCard('b', 'blue', 'number', 2)]], setCard('top', 'red', 'number', 1), 'red');
+        s1 = applyAction(s1, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w99', chosenColor: 'red' }).state;
+        s1 = applyAction(s1, { type: 'DRAW_CARD', playerId: 'p1' }).state;
+        assert(s1.players[1].isEliminated, 'Bật Mercy phải KO tức thì khi dính +99');
+
+        // Mercy OFF -> draws at most available deck without infinite loop!
+        const rOff = getPresetRules('chaos_99');
+        rOff.mercyThreshold = 0;
+        let s2 = makeBaseState(rOff, 2);
+        resetHandsForTest(s2, [[setCard('w99', 'wild', 'wild_99', undefined, 99), setCard('k', 'red', 'number', 1)], [setCard('b', 'blue', 'number', 2)]], setCard('top', 'red', 'number', 1), 'red');
+        s2.drawPile = Array.from({ length: 12 }, (_, i) => setCard(`lim${i}`, 'green', 'number', i % 10));
+        // After p0 plays w99, previous discard card also becomes reshufflable (total 13 available)
+        const avail = s2.drawPile.length + s2.discardPile.length;
+        const total = countTotalCards(s2);
+        s2 = applyAction(s2, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w99', chosenColor: 'red' }).state;
+        s2 = applyAction(s2, { type: 'DRAW_CARD', playerId: 'p1' }).state;
+        assert(s2.players[1].hand.length === 1 + avail, `Tắt Mercy phải rút tối đa nọc hiện có (${1 + avail}), nhận ${s2.players[1].hand.length}`);
+        assert(countTotalCards(s2) === total, 'Bảo toàn tổng bài khi cạn nọc +99');
+
+        // Defend +99 with another +99 or NO U
+        let s3 = makeBaseState(rOn, 2);
+        const nou = setCard('nou', 'wild', 'wild_no_u');
+        const w99b = setCard('w99b', 'wild', 'wild_99', undefined, 99);
+        resetHandsForTest(s3, [[setCard('w99a', 'wild', 'wild_99', undefined, 99), setCard('k', 'red', 'number', 1)], [nou, w99b]], setCard('top', 'red', 'number', 1), 'red');
+        s3 = applyAction(s3, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w99a', chosenColor: 'red' }).state;
+        assert(canPlayCard(s3, 'p1', nou), 'NO U phải đỡ được +99');
+        assert(canPlayCard(s3, 'p1', w99b), '+99 phải stack được lên +99');
+        s3 = applyAction(s3, { type: 'PLAY_CARD', playerId: 'p1', cardId: 'w99b', chosenColor: 'blue' }).state;
+        assert(s3.pendingDraw?.amount === 198, 'Stack 2 lá +99 phải thành +198');
+        return 'KO tức thì / rút an toàn khi cạn nọc / stack +198 / NO U';
+      },
+    },
+    {
+      id: 14,
+      name: 'Jump-In (trùng tuyệt đối chen ngang, sai phạt +1)',
+      fn: () => {
+        const rules = getPresetRules('chaos_99');
+        rules.jumpIn = true;
+        let s = makeBaseState(rules, 3);
+        const exact = setCard('ex', 'red', 'number', 5);
+        const wrong = setCard('wr', 'blue', 'number', 5);
+        resetHandsForTest(
+          s,
+          [[setCard('a', 'green', 'number', 1)], [exact, setCard('b', 'yellow', 'number', 2)], [wrong, setCard('c', 'yellow', 'number', 3)]],
+          setCard('top', 'red', 'number', 5),
+          'red'
+        );
+        // Wrong Jump-In by p2 -> +1 penalty
+        const p2Len = s.players[2].hand.length;
+        s = applyAction(s, { type: 'JUMP_IN', playerId: 'p2', cardId: 'wr' }).state;
+        assert(s.players[2].hand.length === p2Len + 1, 'Jump-In sai phải phạt +1 lá');
+        // Valid Jump-In by p1
+        s = applyAction(s, { type: 'JUMP_IN', playerId: 'p1', cardId: 'ex' }).state;
+        assert(s.lastPlayedBy === 'p1', 'Jump-In hợp lệ phải cướp lượt thành công');
+        return 'Sai phạt +1, đúng cướp lượt tức thì';
+      },
+    },
+    {
+      id: 15,
+      name: 'sanitizeStateForPlayer() chống gian lận rò rỉ tay bài đối thủ',
+      fn: () => {
+        const s = makeBaseState(getPresetRules('classic'), 4);
+        const view = sanitizeStateForPlayer(s, 'p0');
+        assert(Array.isArray(view.myHand) && view.myHand.length === 7, 'Chủ view phải thấy đúng tay mình');
+        const json = JSON.stringify(view.players);
+        assert(!json.includes('"hand"'), 'Tuyệt đối không được gửi trường hand của đối thủ');
+        assert(view.players.every((p) => typeof p.cardCount === 'number'), 'Mọi người chơi phải chỉ có cardCount');
+        return 'Ẩn tuyệt đối bài đối thủ, chỉ xuất cardCount';
+      },
+    },
+    {
+      id: 16,
+      name: 'Fuzz Simulation 50 ván Bot vs Bot (5 presets × 10 ván, 2/4/6/8 người)',
+      fn: () => {
+        const presets: PresetId[] = ['classic', 'no_mercy', 'flip', 'all_wild', 'chaos_99'];
+        const counts = [2, 4, 6, 8];
+        let totalMoves = 0;
+
+        for (let pIdx = 0; pIdx < presets.length; pIdx++) {
+          const preset = presets[pIdx];
+          for (let g = 0; g < 10; g++) {
+            const seed = 1000 + pIdx * 100 + g;
+            const rng = makeSeededRng(seed);
+            const playerCount = counts[g % counts.length];
+            const rules = getPresetRules(preset);
+            // Enable 1 round fast finish for fuzz verification
+            rules.targetScore = 0;
+            const lobby = createLobbyState(`FZ${g}`, { id: 'p0', name: 'Bot0', avatarId: 0 }, rules);
+            lobby.players[0].isBot = true;
+            for (let k = 1; k < playerCount; k++) {
+              lobby.players.push({
+                id: `p${k}`,
+                name: `Bot${k}`,
+                avatarId: k % 8,
+                isBot: true,
+                isHost: false,
+                connected: true,
+                hand: [],
+                score: 0,
+                calledUno: false,
+                unoVulnerable: false,
+                isEliminated: false,
+              });
+            }
+            let st = startNewRound(lobby, rng).state;
+            const expectedTotal = countTotalCards(st);
+
+            let moves = 0;
+            const maxMoves = 900;
+            while (st.phase === 'playing' && moves < maxMoves) {
+              moves++;
+              totalMoves++;
+              let acted = false;
+
+              if (st.pendingAction) {
+                if (st.pendingAction.type === 'point_taken') {
+                  for (const pl of st.players) {
+                    if (!pl.isEliminated && !st.pendingAction.votes[pl.id]) {
+                      const act = chooseBotAction(st, pl.id, rng);
+                      if (act) {
+                        st = applyAction(st, act, rng).state;
+                        acted = true;
+                        break;
+                      }
+                    }
+                  }
+                  if (!acted) {
+                    st = applyAction(st, { type: 'POINT_TAKEN_FORCE_RESOLVE' }, rng).state;
+                    acted = true;
+                  }
+                } else {
+                  const targetBotId =
+                    st.pendingAction.type === 'challenge_w4'
+                      ? st.pendingAction.challengerId
+                      : st.pendingAction.playerId;
+                  const act = chooseBotAction(st, targetBotId, rng);
+                  if (act) {
+                    st = applyAction(st, act, rng).state;
+                    acted = true;
+                  }
+                }
+              } else {
+                const cur = st.players[st.currentPlayerIndex];
+                const act = chooseBotAction(st, cur.id, rng);
+                if (act) {
+                  const res = applyAction(st, act, rng);
+                  if (res.error) {
+                    // Fallback draw if bot ever hit restricted action
+                    st = applyAction(st, { type: 'DRAW_CARD', playerId: cur.id }, rng).state;
+                  } else {
+                    st = res.state;
+                  }
+                  acted = true;
+                }
+              }
+
+              assert(acted, `Ván ${preset}#${g} bị kẹt không có hành động ở nước ${moves}`);
+              const curTotal = countTotalCards(st);
+              assert(
+                curTotal === expectedTotal,
+                `Ván ${preset}#${g} nước ${moves}: lệch tổng bài (${curTotal} != ${expectedTotal})`
+              );
+              assert(
+                Number.isFinite(st.currentPlayerIndex) &&
+                  st.currentPlayerIndex >= 0 &&
+                  st.currentPlayerIndex < st.players.length,
+                `Ván ${preset}#${g}: currentPlayerIndex hỏng`
+              );
+              assert(
+                st.players.every((p) => Number.isFinite(p.score)),
+                `Ván ${preset}#${g}: điểm NaN`
+              );
+              // Break stale loop if deck truly stalled in All Wild edge case
+              if (moves === maxMoves - 1 && st.phase === 'playing') {
+                // Verify all playable checks don't throw
+                getPlayableCards(st, st.players[st.currentPlayerIndex].id);
+              }
+            }
+
+            assert(
+              st.phase === 'game_over' || st.phase === 'round_end',
+              `Ván ${preset}#${g} (${playerCount} người) chưa kết thúc sau ${maxMoves} nước`
+            );
+            assert(Boolean(st.roundResult?.winnerId), `Ván ${preset}#${g} thiếu người thắng`);
+            fuzzGamesRun++;
+          }
+        }
+
+        fuzzTotalMoves = totalMoves;
+        return `${fuzzGamesRun}/50 ván kết thúc sạch (${totalMoves.toLocaleString('vi-VN')} nước đi), bảo toàn 100% bài`;
+      },
+    },
+  ];
+
+  const results: TestResult[] = tests.map((t) => {
+    const start = performance.now();
+    try {
+      const details = t.fn();
+      return {
+        id: t.id,
+        name: t.name,
+        passed: true,
+        durationMs: Math.round((performance.now() - start) * 10) / 10,
+        details,
+      };
+    } catch (err) {
+      return {
+        id: t.id,
+        name: t.name,
+        passed: false,
+        durationMs: Math.round((performance.now() - start) * 10) / 10,
+        details: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  const passedCount = results.filter((r) => r.passed).length;
+  return {
+    results,
+    passedCount,
+    failedCount: results.length - passedCount,
+    totalDurationMs: Math.round((performance.now() - suiteStart) * 10) / 10,
+    fuzzGamesRun,
+    fuzzTotalMoves,
+  };
+}
