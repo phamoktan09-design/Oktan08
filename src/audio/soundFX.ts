@@ -1,32 +1,190 @@
+type AudioTask = (ctx: AudioContext, output: AudioNode) => void;
+
+interface QueuedTask {
+  fn: AudioTask;
+  expiresAt: number;
+}
+
 class SoundFX {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
+  private unlockedOnce = false;
+  private resuming = false;
+  private pendingQueue: QueuedTask[] = [];
+  private activeVoices = 0;
+  private readonly maxVoices = 24;
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    if (this.masterGain && this.ctx) {
+      try {
+        this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.92, this.ctx.currentTime, 0.015);
+      } catch {
+        // ignore
+      }
+    }
+    if (!muted) {
+      this.unlock();
+    } else {
+      this.pendingQueue = [];
+    }
   }
 
   public isMuted(): boolean {
     return this.muted;
   }
 
-  public unlock(): void {
-    if (typeof window === 'undefined') return;
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!this.ctx) {
-      this.ctx = new AudioCtx();
+  private getAudioCtor(): typeof AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    const w = window as unknown as {
+      AudioContext?: typeof AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    return w.AudioContext || w.webkitAudioContext || null;
+  }
+
+  private buildGraph(ctx: AudioContext): void {
+    const master = ctx.createGain();
+    master.gain.value = this.muted ? 0 : 0.92;
+
+    // Gentle limiter/compressor prevents clipping or mobile speaker ducking when effects overlap
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -10;
+    comp.knee.value = 18;
+    comp.ratio.value = 6;
+    comp.attack.value = 0.005;
+    comp.release.value = 0.12;
+
+    master.connect(comp);
+    comp.connect(ctx.destination);
+
+    this.masterGain = master;
+    this.compressor = comp;
+
+    // Cache a single 1s white-noise buffer per context to avoid GC/allocation spikes
+    const len = Math.max(1, ctx.sampleRate);
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
     }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => undefined);
+    this.noiseBuffer = buffer;
+
+    ctx.onstatechange = () => {
+      if (ctx.state === 'running') {
+        this.flushQueue();
+      }
+    };
+  }
+
+  private ensureContext(): AudioContext | null {
+    const AudioCtx = this.getAudioCtor();
+    if (!AudioCtx) return null;
+
+    if (!this.ctx || this.ctx.state === 'closed') {
+      try {
+        this.ctx = new AudioCtx();
+        this.buildGraph(this.ctx);
+        this.unlockedOnce = false;
+      } catch {
+        return null;
+      }
+    }
+    return this.ctx;
+  }
+
+  private playSilentWakePulse(ctx: AudioContext): void {
+    try {
+      const buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(ctx.destination);
+      src.onended = () => {
+        try {
+          src.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+      src.start(0);
+      this.unlockedOnce = true;
+    } catch {
+      // ignore
     }
   }
 
-  private getCtx(): AudioContext | null {
-    if (this.muted) return null;
-    if (!this.ctx) this.unlock();
-    if (!this.ctx || this.ctx.state !== 'running') return null;
-    return this.ctx;
+  private flushQueue(): void {
+    if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+    if (this.muted) {
+      this.pendingQueue = [];
+      return;
+    }
+    const nowMs = Date.now();
+    const items = this.pendingQueue;
+    this.pendingQueue = [];
+    for (const item of items) {
+      if (item.expiresAt >= nowMs) {
+        try {
+          item.fn(this.ctx, this.masterGain);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  public unlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const state = ctx.state as string;
+    if (state === 'suspended' || state === 'interrupted') {
+      if (!this.resuming) {
+        this.resuming = true;
+        ctx
+          .resume()
+          .then(() => {
+            this.resuming = false;
+            if (!this.unlockedOnce && ctx.state === 'running') {
+              this.playSilentWakePulse(ctx);
+            }
+            this.flushQueue();
+          })
+          .catch(() => {
+            this.resuming = false;
+          });
+      }
+    } else if (state === 'running') {
+      if (!this.unlockedOnce) {
+        this.playSilentWakePulse(ctx);
+      }
+      this.flushQueue();
+    }
+  }
+
+  private withCtx(fn: AudioTask): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+
+    if (ctx.state === 'running') {
+      try {
+        fn(ctx, this.masterGain);
+      } catch {
+        // ignore single-sound scheduling errors
+      }
+      return;
+    }
+
+    // Queue briefly while AudioContext resumes so click/card sounds aren't silently dropped
+    if (this.pendingQueue.length > 16) {
+      this.pendingQueue.shift();
+    }
+    this.pendingQueue.push({ fn, expiresAt: Date.now() + 450 });
+    this.unlock();
   }
 
   private playTone(
@@ -37,47 +195,84 @@ class SoundFX {
     gainPeak = 0.14,
     delay = 0
   ): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime + delay;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freqStart, now);
-    if (freqEnd !== freqStart) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(25, freqEnd), now + duration);
-    }
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(gainPeak, now + Math.min(0.015, duration * 0.25));
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + duration + 0.02);
+    const safeDur = Math.max(0.02, duration);
+    const safeDelay = Math.max(0, delay);
+    const safeStart = Math.max(25, freqStart);
+    const safeEnd = Math.max(25, freqEnd);
+    const safePeak = Math.max(0.002, Math.min(0.45, gainPeak));
+
+    this.withCtx((ctx, output) => {
+      if (this.activeVoices >= this.maxVoices) return;
+      this.activeVoices++;
+
+      const now = ctx.currentTime + safeDelay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(safeStart, now);
+      if (safeEnd !== safeStart) {
+        osc.frequency.exponentialRampToValueAtTime(safeEnd, now + safeDur);
+      }
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(safePeak, now + Math.min(0.015, safeDur * 0.25));
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + safeDur);
+
+      osc.connect(gain);
+      gain.connect(output);
+      osc.onended = () => {
+        this.activeVoices = Math.max(0, this.activeVoices - 1);
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+      osc.start(now);
+      osc.stop(now + safeDur + 0.02);
+    });
   }
 
   private playNoise(duration: number, gainPeak = 0.08, highpass = 900, delay = 0): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
-    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
-    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < sampleCount; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'highpass';
-    filter.frequency.value = highpass;
-    const gain = ctx.createGain();
-    const now = ctx.currentTime + delay;
-    gain.gain.setValueAtTime(gainPeak, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    src.start(now);
+    const safeDur = Math.max(0.02, Math.min(0.9, duration));
+    const safeDelay = Math.max(0, delay);
+    const safePeak = Math.max(0.002, Math.min(0.35, gainPeak));
+
+    this.withCtx((ctx, output) => {
+      if (!this.noiseBuffer || this.activeVoices >= this.maxVoices) return;
+      this.activeVoices++;
+
+      const now = ctx.currentTime + safeDelay;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.value = highpass;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(safePeak, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + safeDur);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(output);
+
+      const maxOffset = Math.max(0, this.noiseBuffer.duration - safeDur - 0.01);
+      const offset = maxOffset > 0 ? Math.random() * maxOffset : 0;
+
+      src.onended = () => {
+        this.activeVoices = Math.max(0, this.activeVoices - 1);
+        try {
+          src.disconnect();
+          filter.disconnect();
+          gain.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+      src.start(now, offset, safeDur + 0.01);
+    });
   }
 
   public shuffle(): void {

@@ -164,14 +164,27 @@ export default function App() {
     }
   }, [view]);
 
-  // Unlock Web Audio on first user pointer/key gesture
+  // Keep Web Audio unlocked across mobile app switching, screen locks, and tab focus changes
   useEffect(() => {
     const unlock = () => soundFX.unlock();
-    window.addEventListener('pointerdown', unlock, { once: true });
-    window.addEventListener('keydown', unlock, { once: true });
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        soundFX.unlock();
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('touchend', unlock, { passive: true });
+    window.addEventListener('click', unlock, { passive: true });
+    window.addEventListener('keydown', unlock);
+    window.addEventListener('pageshow', unlock);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchend', unlock);
+      window.removeEventListener('click', unlock);
       window.removeEventListener('keydown', unlock);
+      window.removeEventListener('pageshow', unlock);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
 
