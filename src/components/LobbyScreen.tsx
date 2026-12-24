@@ -740,6 +740,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       <span className="block font-bold text-amber-200">Đánh cộng dồn nhiều lá + cùng lúc</span>
                       <span className="block text-[11px] text-white/65 leading-snug">
                         Gom đánh hết các lá + trên tay; có +4/+99 vẫn chọn màu &amp; vẫn bị thách đấu.
+                        {rules.multiPlayDrawStack && rules.stacking === 'off' && (
+                          <span className="block text-amber-300/90 mt-0.5">
+                            (Tự cho phép chồng lá + lên stack hiện tại)
+                          </span>
+                        )}
                       </span>
                     </span>
                   </label>

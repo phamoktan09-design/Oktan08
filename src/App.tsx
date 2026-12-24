@@ -343,7 +343,20 @@ export default function App() {
                 rotateEnd: (i - (flyCount - 1) / 2) * 7,
               });
             }
-            if (ev.count >= 4) {
+            if (ev.requestedCount && ev.count < ev.requestedCount) {
+              flashExpression(ev.playerId, 'panicked', 2000);
+              flashBubble(ev.playerId, ev.count > 0 ? `+${ev.count} (CẠN)` : 'CẠN NỌC!', 1800);
+              shakeSeat(ev.playerId, 680);
+              showBanner(
+                {
+                  title: `CẠN NỌC · ${ev.playerName}`,
+                  subtitle: `Rút ${ev.count}/${ev.requestedCount} lá (bật Mercy để KO tức thì)`,
+                  kind: 'info',
+                  accentColor: '#FF8A65',
+                },
+                2100
+              );
+            } else if (ev.count >= 4) {
               flashExpression(ev.playerId, 'panicked', 1900);
               flashBubble(ev.playerId, `+${ev.count}!`, 1500);
               shakeSeat(ev.playerId, 680);
@@ -354,8 +367,8 @@ export default function App() {
             if (ev.count >= 99) {
               soundFX.mythic99();
               triggerShake('mythic');
-            } else if (ev.count >= 6) {
-              soundFX.drawPenalty(ev.count);
+            } else if (ev.count >= 6 || (ev.requestedCount ?? 0) >= 6) {
+              soundFX.drawPenalty(ev.count || ev.requestedCount || 6);
               triggerShake('heavy');
             } else if (ev.count >= 2) {
               soundFX.drawPenalty(ev.count);

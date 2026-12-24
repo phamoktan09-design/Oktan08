@@ -241,6 +241,8 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
           <span className="font-semibold text-amber-200 whitespace-nowrap">
             {comboMode === 'same_number'
               ? `Đã chọn ${selectedCards.length} lá số ${anchorFace?.value}`
+              : pendingDrawAmount > 0
+              ? `Đã chọn ${selectedCards.length} lá + (+${comboDrawSum} → tổng +${pendingDrawAmount + comboDrawSum})`
               : `Đã chọn ${selectedCards.length} lá + (+${comboDrawSum})`}
           </span>
 

@@ -239,7 +239,7 @@ export interface SanitizedGameView {
 export type GameEvent =
   | { type: 'GAME_STARTED'; deckCount: number; preset: PresetId }
   | { type: 'CARD_PLAYED'; playerId: string; playerName: string; card: Card; face: CardFace; isJumpIn?: boolean }
-  | { type: 'CARDS_DRAWN'; playerId: string; playerName: string; count: number; reason: string; cards?: Card[] }
+  | { type: 'CARDS_DRAWN'; playerId: string; playerName: string; count: number; requestedCount?: number; reason: string; cards?: Card[] }
   | { type: 'TURN_PASSED'; fromId: string; toId: string }
   | { type: 'DIRECTION_REVERSED'; direction: 1 | -1 }
   | { type: 'PLAYER_SKIPPED'; playerId: string; playerName: string; everyone?: boolean }

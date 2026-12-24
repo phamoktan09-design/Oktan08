@@ -145,6 +145,9 @@ export function canPlayCard(state: GameState, playerId: string, card: Card): boo
     }
 
     if (state.rules.stacking === 'off') {
+      if (state.rules.multiPlayDrawStack && isDrawStackCard(face)) {
+        return true;
+      }
       return false;
     }
     if (state.rules.stacking === 'same_type') {
@@ -300,16 +303,25 @@ function safeDrawCards(
     player.unoVulnerable = false;
   }
 
+  const isCappedByDeck = drawn.length < count;
   events.push({
     type: 'CARDS_DRAWN',
     playerId: player.id,
     playerName: player.name,
     count: drawn.length,
+    ...(isCappedByDeck ? { requestedCount: count } : {}),
     reason,
     cards: drawn,
   });
 
-  if (drawn.length > 0) {
+  if (isCappedByDeck) {
+    pushLog(
+      state,
+      drawn.length > 0
+        ? `Cạn nọc! ${player.name} chỉ rút được ${drawn.length}/${count} lá (${reason}).`
+        : `Cạn nọc! ${player.name} không thể rút thêm (0/${count} lá · ${reason}).`
+    );
+  } else if (drawn.length > 0) {
     pushLog(state, `${player.name} rút +${drawn.length} lá (${reason}).`);
   }
 
@@ -1806,20 +1818,22 @@ export function applyAction(state: GameState, action: GameAction, rng: RNG = Mat
     }
 
     const faces = cards.map((c) => getActiveFace(c, next.side));
-    const firstCard = cards[0];
     const firstFace = faces[0];
     const lastCard = cards[cards.length - 1];
     const lastFace = faces[faces.length - 1];
-
-    if (!canPlayCard(next, currentPlayer.id, firstCard)) {
-      return { state, events: [], error: 'Lá bài đầu tiên không hợp lệ để đánh' };
-    }
 
     const allSameNumber =
       firstFace.kind === 'number' &&
       faces.every((f) => f.kind === 'number' && f.value === firstFace.value);
 
     const allDrawStack = faces.every((f) => isDrawStackCard(f));
+
+    // Allow any card in the selected batch to serve as the legal anchor card
+    // (fixes e.g. selecting [+2, +99] in either order against an active +10/+36 stack!)
+    const hasPlayableAnchor = cards.some((c) => canPlayCard(next, currentPlayer.id, c));
+    if (!hasPlayableAnchor) {
+      return { state, events: [], error: 'Chưa có lá bài hợp lệ nào trong nhóm đã chọn để đánh lên bàn' };
+    }
 
     if (allSameNumber) {
       if (!next.rules.multiPlaySameNumber) {

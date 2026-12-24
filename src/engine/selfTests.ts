@@ -522,7 +522,38 @@ export function runAllSelfTests(): SuiteSummary {
         assert(canPlayCard(s3, 'p1', w99b), '+99 phải stack được lên +99');
         s3 = applyAction(s3, { type: 'PLAY_CARD', playerId: 'p1', cardId: 'w99b', chosenColor: 'blue' }).state;
         assert(s3.pendingDraw?.amount === 198, 'Stack 2 lá +99 phải thành +198');
-        return 'KO tức thì / rút an toàn khi cạn nọc / stack +198 / NO U';
+
+        // Bot & Human equal deck-exhaustion reporting when Mercy OFF and deck runs completely dry (0/136)
+        const rZeroDeck = getPresetRules('chaos_99');
+        rZeroDeck.mercyThreshold = 0;
+        const sDry = makeBaseState(rZeroDeck, 2);
+        sDry.players[1].isBot = true;
+        resetHandsForTest(
+          sDry,
+          [[setCard('h1', 'red', 'number', 1)], [setCard('b1', 'blue', 'number', 2)]],
+          setCard('topDry', 'red', 'number', 3),
+          'red'
+        );
+        sDry.drawPile = [];
+        sDry.currentPlayerIndex = 1;
+        sDry.pendingDraw = { amount: 136, lastKind: 'wild_99', lastDrawValue: 99, attackerId: 'p0' };
+        const dryTotal = countTotalCards(sDry);
+        const dryRes = applyAction(sDry, { type: 'DRAW_CARD', playerId: 'p1' });
+        const drawEvt = dryRes.events.find((e) => e.type === 'CARDS_DRAWN');
+        assert(drawEvt && drawEvt.type === 'CARDS_DRAWN' && drawEvt.count === 0 && drawEvt.requestedCount === 136, 'Khi cạn nọc hoàn toàn, Bot vẫn phải phát event CARDS_DRAWN với requestedCount=136');
+        assert(dryRes.state.actionLog.some((l) => l.includes('Cạn nọc!')), 'Khi cạn nọc hoàn toàn phải ghi log Cạn nọc rõ ràng');
+        assert(countTotalCards(dryRes.state) === dryTotal, 'Bảo toàn tổng lá khi nọc về 0');
+
+        // stacking='off' + multiPlayDrawStack=true MUST still allow +99 onto +36!
+        const rOffMulti = { ...getPresetRules('classic'), stacking: 'off' as const, multiPlayDrawStack: true, mercyThreshold: 0 as const };
+        let sOffMulti = makeBaseState(rOffMulti, 2);
+        const w99Off = setCard('w99off', 'wild', 'wild_99', undefined, 99);
+        resetHandsForTest(sOffMulti, [[w99Off, setCard('rk', 'red', 'number', 1)], [setCard('bk', 'blue', 'number', 2)]], setCard('topOff', 'red', 'number', 3), 'red');
+        sOffMulti.pendingDraw = { amount: 36, lastKind: 'wild_draw10', lastDrawValue: 10, attackerId: 'p1' };
+        assert(canPlayCard(sOffMulti, 'p0', w99Off), 'Khi bật multiPlayDrawStack, +99 phải chồng được lên +36 dù stacking=off');
+        sOffMulti = applyAction(sOffMulti, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w99off', chosenColor: 'red' }).state;
+        assert(sOffMulti.pendingDraw?.amount === 135, `36 + 99 phải lên đúng 135, nhận ${sOffMulti.pendingDraw?.amount}`);
+        return 'KO tức thì / rút & log cạn nọc / stack 36+99=135 & +198 / NO U';
       },
     },
     {
@@ -753,7 +784,39 @@ export function runAllSelfTests(): SuiteSummary {
         sStk = applyAction(sStk, { type: 'CHALLENGE_W4', playerId: 'p1', challenge: true }).state;
         assert(sStk.currentPlayerIndex === 0, 'Bắt oan thì p1 mất lượt quay về p0');
 
-        return 'Clamp 4..15, đánh 4 lá số 5 & combo +2/+4/+99 (+105, chọn màu, thách đấu) chuẩn';
+        // 4. Order-independent draw-stack combo: [+2, +99] on top of +36 (lastDrawValue=10) -> +137!
+        const rOrd: RulesConfig = {
+          ...getPresetRules('chaos_99'),
+          stacking: 'no_mercy',
+          multiPlayDrawStack: true,
+          mercyThreshold: 0,
+        };
+        const sOrd = makeBaseState(rOrd, 2);
+        const ordD2 = setCard('ordD2', 'red', 'draw2', undefined, 2);
+        const ordD4 = setCard('ordD4', 'wild', 'wild_draw4', undefined, 4);
+        const ord99 = setCard('ord99', 'wild', 'wild_99', undefined, 99);
+        resetHandsForTest(
+          sOrd,
+          [[ordD2, ordD4, ord99, setCard('ok1', 'green', 'number', 1)], [setCard('ob1', 'blue', 'number', 2)]],
+          setCard('topOrd', 'red', 'number', 3),
+          'red'
+        );
+        sOrd.pendingDraw = { amount: 36, lastKind: 'wild_draw10', lastDrawValue: 10, attackerId: 'p1' };
+        const ordRes = applyAction(sOrd, { type: 'PLAY_MULTI_CARDS', playerId: 'p0', cardIds: ['ordD2', 'ord99'], chosenColor: 'red' });
+        assert(!ordRes.error && ordRes.state.pendingDraw?.amount === 137, `Chọn [+2, +99] ngược thứ tự trên +36 phải lên +137 (err=${ordRes.error}, amt=${ordRes.state.pendingDraw?.amount})`);
+        // Illegal combo without +99 onto active +99 MUST still be rejected
+        const sIll = makeBaseState(rOrd, 2);
+        resetHandsForTest(
+          sIll,
+          [[ordD2, ordD4, setCard('ok2', 'green', 'number', 1)], [setCard('ob2', 'blue', 'number', 2)]],
+          setCard('topIll', 'red', 'number', 3),
+          'red'
+        );
+        sIll.pendingDraw = { amount: 135, lastKind: 'wild_99', lastDrawValue: 99, attackerId: 'p1' };
+        const illRes = applyAction(sIll, { type: 'PLAY_MULTI_CARDS', playerId: 'p0', cardIds: ['ordD2', 'ordD4'], chosenColor: 'red' });
+        assert(Boolean(illRes.error), 'Combo không hợp lệ [+2, +4] trên +99 vẫn phải bị chặn');
+
+        return 'Clamp 4..15, đánh 4 lá số 5 & combo +2/+4/+99 (chọn màu, thách đấu, ngược thứ tự +137) chuẩn';
       },
     },
   ];
