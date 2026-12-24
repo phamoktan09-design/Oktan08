@@ -553,7 +553,32 @@ export function runAllSelfTests(): SuiteSummary {
         assert(canPlayCard(sOffMulti, 'p0', w99Off), 'Khi bật multiPlayDrawStack, +99 phải chồng được lên +36 dù stacking=off');
         sOffMulti = applyAction(sOffMulti, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w99off', chosenColor: 'red' }).state;
         assert(sOffMulti.pendingDraw?.amount === 135, `36 + 99 phải lên đúng 135, nhận ${sOffMulti.pendingDraw?.amount}`);
-        return 'KO tức thì / rút & log cạn nọc / stack 36+99=135 & +198 / NO U';
+
+        // infiniteDrawPile=true -> both Human and Bot draw full +136 repeatedly even starting from 0 draw pile!
+        const rInf = { ...getPresetRules('chaos_99'), infiniteDrawPile: true, mercyThreshold: 0 as const };
+        let sInf = makeBaseState(rInf, 2);
+        sInf.players[1].isBot = true;
+        resetHandsForTest(
+          sInf,
+          [[setCard('ih1', 'red', 'number', 1)], [setCard('ib1', 'blue', 'number', 2)]],
+          setCard('topInf', 'red', 'number', 3),
+          'red'
+        );
+        sInf.drawPile = [];
+        sInf.deckTotalCount = countTotalCards(sInf);
+        sInf.currentPlayerIndex = 0;
+        sInf.pendingDraw = { amount: 136, lastKind: 'wild_99', lastDrawValue: 99, attackerId: 'p1' };
+        sInf = applyAction(sInf, { type: 'DRAW_CARD', playerId: 'p0' }).state;
+        assert(sInf.players[0].hand.length === 137, `Vô hạn lá: người phải rút đủ +136 (có ${sInf.players[0].hand.length})`);
+        sInf.pendingDraw = { amount: 136, lastKind: 'wild_99', lastDrawValue: 99, attackerId: 'p0' };
+        sInf.currentPlayerIndex = 1;
+        sInf = applyAction(sInf, { type: 'DRAW_CARD', playerId: 'p1' }).state;
+        assert(sInf.players[1].hand.length === 137, `Vô hạn lá: bot phải rút đủ +136 (có ${sInf.players[1].hand.length})`);
+        assert(countTotalCards(sInf) === sInf.deckTotalCount, 'Vô hạn lá vẫn khớp deckTotalCount sau refill');
+        const allIds = [...sInf.drawPile, ...sInf.discardPile, ...sInf.players.flatMap((p) => p.hand)].map((c) => c.id);
+        assert(new Set(allIds).size === allIds.length, 'Mọi lá refill vô hạn phải có ID duy nhất');
+
+        return 'KO tức thì / log cạn nọc / vô hạn lá +136 / stack 36+99=135 & +198 / NO U';
       },
     },
     {

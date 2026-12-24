@@ -579,18 +579,33 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 </label>
 
                 {/* Draw Rule */}
-                <label className="flex flex-col gap-1">
-                  <span className="text-white/70 font-medium">Kiểu rút bài</span>
-                  <select
-                    disabled={inRoom && !isHost}
-                    value={rules.drawRule}
-                    onChange={(e) => onUpdateRules((prev) => ({ ...prev, drawRule: e.target.value as DrawRule }))}
-                    className="rounded-lg border border-white/15 bg-[#06221d] px-2.5 py-2 text-white"
-                  >
-                    <option value="draw_one">Rút 1 lá rồi qua lượt</option>
-                    <option value="draw_until_playable">Rút tới khi có lá đánh được</option>
-                  </select>
-                </label>
+                <div className="flex flex-col gap-1.5">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-white/70 font-medium">Kiểu rút bài</span>
+                    <select
+                      disabled={inRoom && !isHost}
+                      value={rules.drawRule}
+                      onChange={(e) => onUpdateRules((prev) => ({ ...prev, drawRule: e.target.value as DrawRule }))}
+                      className="rounded-lg border border-white/15 bg-[#06221d] px-2.5 py-2 text-white"
+                    >
+                      <option value="draw_one">Rút 1 lá rồi qua lượt</option>
+                      <option value="draw_until_playable">Rút tới khi có lá đánh được</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2 rounded-lg border border-cyan-400/25 bg-cyan-950/20 px-2.5 py-1.5 cursor-pointer hover:bg-cyan-950/35">
+                    <input
+                      type="checkbox"
+                      disabled={inRoom && !isHost}
+                      checked={rules.infiniteDrawPile}
+                      onChange={(e) =>
+                        onUpdateRules((prev) => ({ ...prev, infiniteDrawPile: e.target.checked }))
+                      }
+                    />
+                    <span className="font-semibold text-cyan-200">
+                      Vô hạn lá ∞ (không bao giờ cạn nọc)
+                    </span>
+                  </label>
+                </div>
 
                 {/* Mercy Rule */}
                 <label className="flex flex-col gap-1">

@@ -477,7 +477,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                   data-pile="draw"
                   onClick={onDrawOrPass}
                   disabled={!isMyTurn}
-                  aria-label={`Rút bài (${view.drawPileCount} lá còn lại)`}
+                  aria-label={
+                    view.rules.infiniteDrawPile
+                      ? 'Rút bài (Vô hạn lá)'
+                      : `Rút bài (${view.drawPileCount} lá còn lại)`
+                  }
                   className={`group relative transition-transform ${
                     isMyTurn && playableIds.size === 0 ? 'scale-105 animate-pulse' : 'hover:scale-105 active:scale-95'
                   } ${!isMyTurn ? 'cursor-default opacity-95' : ''}`}
@@ -490,8 +494,14 @@ export const GameTable: React.FC<GameTableProps> = ({
                   </div>
                   <div className="relative">
                     <UnoCard faceDown side={view.side} size={isMobile ? 'md' : 'lg'} />
-                    <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded bg-black/80 px-2 py-0.5 text-[10px] sm:text-[11px] font-bold text-white tabular-nums shadow">
-                      {view.drawPileCount}
+                    <span
+                      className={`absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded bg-black/80 px-2 py-0.5 font-bold tabular-nums shadow ${
+                        view.rules.infiniteDrawPile
+                          ? 'text-xs sm:text-sm text-cyan-300'
+                          : 'text-[10px] sm:text-[11px] text-white'
+                      }`}
+                    >
+                      {view.rules.infiniteDrawPile ? '∞' : view.drawPileCount}
                     </span>
                   </div>
                 </button>

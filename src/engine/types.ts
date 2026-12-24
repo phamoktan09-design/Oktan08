@@ -77,6 +77,7 @@ export interface RulesConfig {
   multiPlayDrawStack: boolean;
   stacking: StackingRule;
   drawRule: DrawRule;
+  infiniteDrawPile: boolean;
   sevenZero: boolean;
   jumpIn: boolean;
   wildDraw4Challenge: boolean;

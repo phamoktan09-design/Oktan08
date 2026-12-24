@@ -215,6 +215,28 @@ function reshuffleDiscardIntoDraw(state: GameState, rng: RNG): void {
   state.discardPile = [top];
 }
 
+let infiniteRefillSeq = 0;
+function refillInfiniteDrawPile(state: GameState, rng: RNG): void {
+  const tag = `inf_${state.roundNumber}_${state.turnNumber}_${++infiniteRefillSeq}_${Math.floor(rng() * 1e6)}`;
+  const freshDeck = buildDeckForRules(state.rules, rng).map((c) => ({
+    ...c,
+    id: `${tag}_${c.id}`,
+  }));
+  state.drawPile = shuffle([...state.drawPile, ...freshDeck], rng);
+  state.deckTotalCount += freshDeck.length;
+}
+
+function ensureDrawCardAvailable(state: GameState, rng: RNG): boolean {
+  if (state.drawPile.length > 0) return true;
+  reshuffleDiscardIntoDraw(state, rng);
+  if (state.drawPile.length > 0) return true;
+  if (state.rules.infiniteDrawPile) {
+    refillInfiniteDrawPile(state, rng);
+    return state.drawPile.length > 0;
+  }
+  return false;
+}
+
 function checkElimination(state: GameState, player: PlayerState, events: GameEvent[], rng: RNG): boolean {
   if (player.isEliminated) return true;
   if (state.rules.mercyThreshold <= 0) return false;
@@ -283,14 +305,13 @@ function safeDrawCards(
   }
 
   const drawn: Card[] = [];
-  const hardCap = Math.max(0, state.drawPile.length + Math.max(0, state.discardPile.length - 1));
+  const hardCap = state.rules.infiniteDrawPile
+    ? 2000
+    : Math.max(0, state.drawPile.length + Math.max(0, state.discardPile.length - 1));
   const actualMax = Math.min(count, hardCap);
 
   for (let i = 0; i < actualMax; i++) {
-    if (state.drawPile.length === 0) {
-      reshuffleDiscardIntoDraw(state, rng);
-    }
-    if (state.drawPile.length === 0) {
+    if (!ensureDrawCardAvailable(state, rng)) {
       break;
     }
     const card = state.drawPile.pop()!;
@@ -459,13 +480,12 @@ function executeColorRoulette(
   rng: RNG
 ): void {
   const revealed: Card[] = [];
-  const hardCap = Math.max(0, state.drawPile.length + Math.max(0, state.discardPile.length - 1));
+  const hardCap = state.rules.infiniteDrawPile
+    ? 200
+    : Math.max(0, state.drawPile.length + Math.max(0, state.discardPile.length - 1));
 
   for (let i = 0; i < hardCap; i++) {
-    if (state.drawPile.length === 0) {
-      reshuffleDiscardIntoDraw(state, rng);
-    }
-    if (state.drawPile.length === 0) break;
+    if (!ensureDrawCardAvailable(state, rng)) break;
 
     const card = state.drawPile.pop()!;
     revealed.push(card);
@@ -2107,7 +2127,9 @@ export function applyAction(state: GameState, action: GameAction, rng: RNG = Mat
     }
 
     if (next.rules.drawRule === 'draw_until_playable') {
-      const hardCap = Math.max(0, next.drawPile.length + Math.max(0, next.discardPile.length - 1));
+      const hardCap = next.rules.infiniteDrawPile
+        ? 200
+        : Math.max(0, next.drawPile.length + Math.max(0, next.discardPile.length - 1));
       let drewPlayable = false;
       for (let i = 0; i < hardCap; i++) {
         const drawn = safeDrawCards(next, currentPlayer.id, 1, 'Rút tới khi đánh được', events, rng);
