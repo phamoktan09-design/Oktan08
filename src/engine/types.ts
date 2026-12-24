@@ -72,6 +72,9 @@ export interface ExpansionConfig {
 
 export interface RulesConfig {
   preset: PresetId;
+  startingCards: number; // 4..15 (default 7)
+  multiPlaySameNumber: boolean;
+  multiPlayDrawStack: boolean;
   stacking: StackingRule;
   drawRule: DrawRule;
   sevenZero: boolean;
@@ -282,6 +285,7 @@ export type GameEvent =
 
 export type GameAction =
   | { type: 'PLAY_CARD'; playerId: string; cardId: string; chosenColor?: ActiveColor; targetId?: string; secondTargetId?: string }
+  | { type: 'PLAY_MULTI_CARDS'; playerId: string; cardIds: string[]; chosenColor?: ActiveColor; targetId?: string }
   | { type: 'DRAW_CARD'; playerId: string }
   | { type: 'PASS_AFTER_DRAW'; playerId: string }
   | { type: 'CHOOSE_COLOR'; playerId: string; color: ActiveColor }

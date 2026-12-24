@@ -685,6 +685,77 @@ export function runAllSelfTests(): SuiteSummary {
         return `${fuzzGamesRun}/50 ván kết thúc sạch (${totalMoves.toLocaleString('vi-VN')} nước đi), bảo toàn 100% bài`;
       },
     },
+    {
+      id: 17,
+      name: 'Số lá chia (4..15), đánh nhiều lá cùng số & combo nhiều lá + (+4/+99)',
+      fn: () => {
+        // 1. startingCards clamp 4..15
+        const rMin = { ...getPresetRules('classic'), startingCards: 2 };
+        const sMin = makeBaseState(rMin, 2);
+        assert(sMin.players.every((p) => p.hand.length === 4), `startingCards=2 phải clamp về 4, nhận ${sMin.players[0].hand.length}`);
+
+        const rMax = { ...getPresetRules('no_mercy'), startingCards: 20 };
+        const sMax = makeBaseState(rMax, 2);
+        assert(sMax.players.every((p) => p.hand.length === 15), `startingCards=20 phải clamp về 15, nhận ${sMax.players[0].hand.length}`);
+
+        const r12 = { ...getPresetRules('classic'), startingCards: 12 };
+        const s12 = makeBaseState(r12, 3);
+        assert(s12.players.every((p) => p.hand.length === 12), `startingCards=12 phải chia đúng 12 lá`);
+
+        // 2. multiPlaySameNumber (same/different color, unlimited count)
+        const rNum = { ...getPresetRules('classic'), multiPlaySameNumber: false };
+        let sNum = makeBaseState(rNum, 2);
+        const n1 = setCard('nr5', 'red', 'number', 5);
+        const n2 = setCard('nb5', 'blue', 'number', 5);
+        const n3 = setCard('ng5', 'green', 'number', 5);
+        const n4 = setCard('ny5', 'yellow', 'number', 5);
+        resetHandsForTest(sNum, [[n1, n2, n3, n4, setCard('k1', 'red', 'number', 9)], [setCard('o1', 'blue', 'number', 1)]], setCard('top5', 'red', 'number', 2), 'red');
+        const blockedRes = applyAction(sNum, { type: 'PLAY_MULTI_CARDS', playerId: 'p0', cardIds: ['nr5', 'nb5', 'ng5'] });
+        assert(Boolean(blockedRes.error), 'Khi tắt multiPlaySameNumber phải chặn đánh nhiều lá cùng số');
+
+        sNum.rules.multiPlaySameNumber = true;
+        const okNumRes = applyAction(sNum, { type: 'PLAY_MULTI_CARDS', playerId: 'p0', cardIds: ['nr5', 'nb5', 'ng5', 'ny5'] });
+        assert(!okNumRes.error, `multiPlaySameNumber phải cho phép đánh 4 lá số 5: ${okNumRes.error}`);
+        sNum = okNumRes.state;
+        assert(sNum.players[0].hand.length === 1 && sNum.activeColor === 'yellow', 'Phải còn 1 lá & màu mới là Vàng (lá cuối)');
+        assert(sNum.currentPlayerIndex === 1, 'Phải chuyển lượt sang p1');
+
+        // 3. multiPlayDrawStack (sum +4/+99, still pick color & still challengeable!)
+        const rStack: RulesConfig = {
+          ...getPresetRules('chaos_99'),
+          multiPlayDrawStack: true,
+          wildDraw4Challenge: true,
+          mercyThreshold: 0,
+        };
+        let sStk = makeBaseState(rStack, 2);
+        const cD2 = setCard('md2', 'red', 'draw2', undefined, 2);
+        const cW4 = setCard('mw4', 'wild', 'wild_draw4', undefined, 4);
+        const c99 = setCard('m99', 'wild', 'wild_99', undefined, 99);
+        const cBluff = setCard('mred', 'red', 'number', 8);
+        resetHandsForTest(sStk, [[cD2, cW4, c99, cBluff], [setCard('opp1', 'blue', 'number', 1)]], setCard('topR', 'red', 'number', 3), 'red');
+        const totalBefore = countTotalCards(sStk);
+
+        // Play combo WITHOUT chosenColor -> must ask caster to choose color!
+        let stStep = applyAction(sStk, { type: 'PLAY_MULTI_CARDS', playerId: 'p0', cardIds: ['md2', 'mw4', 'm99'] }).state;
+        assert(stStep.pendingAction?.type === 'choose_color' && stStep.pendingAction.playerId === 'p0', 'Combo có +4/+99 phải cho phép chọn màu');
+        stStep = applyAction(stStep, { type: 'CHOOSE_COLOR', playerId: 'p0', color: 'green' }).state;
+        assert(stStep.activeColor === 'green', 'Màu mới phải là Xanh lá');
+        assert(stStep.pendingAction?.type === 'challenge_w4' && stStep.pendingAction.penalty === 105, 'Combo có +4/+99 phải vẫn bị thách đấu với penalty +105');
+        assert(stStep.pendingAction?.type === 'challenge_w4' && stStep.pendingAction.guilty === true, 'Đang cầm thêm lá đỏ khác nên phải tính đánh láo');
+        const chRes = applyAction(stStep, { type: 'CHALLENGE_W4', playerId: 'p1', challenge: true });
+        assert(chRes.state.currentPlayerIndex === 1, 'Thách đấu thắng thì p1 giữ lượt');
+        assert(countTotalCards(chRes.state) === totalBefore, 'Bảo toàn tổng số lá sau combo + challenge');
+
+        // Also test innocent combo accepted -> stack penalty +105 works cleanly with Mercy OFF
+        resetHandsForTest(sStk, [[cD2, cW4, c99, setCard('mb', 'blue', 'number', 4)], [setCard('opp2', 'yellow', 'number', 2)]], setCard('topR2', 'red', 'number', 3), 'red');
+        sStk = applyAction(sStk, { type: 'PLAY_MULTI_CARDS', playerId: 'p0', cardIds: ['md2', 'mw4', 'm99'], chosenColor: 'blue' }).state;
+        assert(sStk.pendingAction?.type === 'challenge_w4' && sStk.pendingAction.guilty === false, 'Không còn lá đỏ khác trên tay phải là trong sạch');
+        sStk = applyAction(sStk, { type: 'CHALLENGE_W4', playerId: 'p1', challenge: true }).state;
+        assert(sStk.currentPlayerIndex === 0, 'Bắt oan thì p1 mất lượt quay về p0');
+
+        return 'Clamp 4..15, đánh 4 lá số 5 & combo +2/+4/+99 (+105, chọn màu, thách đấu) chuẩn';
+      },
+    },
   ];
 
   const results: TestResult[] = tests.map((t) => {

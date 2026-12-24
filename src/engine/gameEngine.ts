@@ -641,10 +641,12 @@ export function startNewRound(state: GameState, rng: RNG = Math.random): EngineR
     p.isEliminated = false;
   });
 
-  // Deal 7 cards each
-  for (let i = 0; i < 7; i++) {
+  // Deal configurable starting cards (clamped 4..15, always leaving >= 1 card for starter discard)
+  const rawStart = Number(next.rules.startingCards);
+  const dealCount = Number.isFinite(rawStart) ? Math.max(4, Math.min(15, Math.round(rawStart))) : 7;
+  for (let i = 0; i < dealCount; i++) {
     for (const p of next.players) {
-      if (deck.length > 0) {
+      if (deck.length > 1) {
         p.hand.push(deck.pop()!);
       }
     }
@@ -1766,6 +1768,304 @@ export function applyAction(state: GameState, action: GameAction, rng: RNG = Mat
       rng
     );
     return { state: next, events };
+  }
+
+  if (action.type === 'PLAY_MULTI_CARDS') {
+    const uniqueIds: string[] = [];
+    for (const id of action.cardIds) {
+      if (!uniqueIds.includes(id)) uniqueIds.push(id);
+    }
+    if (uniqueIds.length === 0) {
+      return { state, events: [], error: 'Chưa chọn lá bài nào' };
+    }
+    if (uniqueIds.length === 1) {
+      return applyAction(
+        state,
+        {
+          type: 'PLAY_CARD',
+          playerId: action.playerId,
+          cardId: uniqueIds[0],
+          chosenColor: action.chosenColor,
+          targetId: action.targetId,
+        },
+        rng
+      );
+    }
+    if (next.drawnPlayableCardId) {
+      return { state, events: [], error: 'Chỉ được đánh lá vừa rút hoặc qua lượt' };
+    }
+
+    const idSet = new Set(uniqueIds);
+    const cards: Card[] = [];
+    for (const id of uniqueIds) {
+      const found = currentPlayer.hand.find((c) => c.id === id);
+      if (!found) {
+        return { state, events: [], error: 'Có lá bài không còn trên tay' };
+      }
+      cards.push(found);
+    }
+
+    const faces = cards.map((c) => getActiveFace(c, next.side));
+    const firstCard = cards[0];
+    const firstFace = faces[0];
+    const lastCard = cards[cards.length - 1];
+    const lastFace = faces[faces.length - 1];
+
+    if (!canPlayCard(next, currentPlayer.id, firstCard)) {
+      return { state, events: [], error: 'Lá bài đầu tiên không hợp lệ để đánh' };
+    }
+
+    const allSameNumber =
+      firstFace.kind === 'number' &&
+      faces.every((f) => f.kind === 'number' && f.value === firstFace.value);
+
+    const allDrawStack = faces.every((f) => isDrawStackCard(f));
+
+    if (allSameNumber) {
+      if (!next.rules.multiPlaySameNumber) {
+        return { state, events: [], error: 'Luật đánh nhiều lá cùng số đang tắt' };
+      }
+      if (next.pendingDraw && next.pendingDraw.amount > 0) {
+        return { state, events: [], error: 'Đang bị cộng dồn — không thể đánh lá số' };
+      }
+
+      currentPlayer.hand = currentPlayer.hand.filter((c) => !idSet.has(c.id));
+      next.discardPile.push(...cards);
+      next.lastPlayedCard = lastCard;
+      next.lastPlayedBy = currentPlayer.id;
+      next.drawnPlayableCardId = null;
+
+      if (lastFace.color !== 'wild') {
+        next.activeColor = lastFace.color as ActiveColor;
+      }
+
+      cards.forEach((c, idx) => {
+        events.push({
+          type: 'CARD_PLAYED',
+          playerId: currentPlayer.id,
+          playerName: currentPlayer.name,
+          card: c,
+          face: faces[idx],
+        });
+      });
+      pushLog(next, `${currentPlayer.name} đánh cùng lúc ${cards.length} lá số ${firstFace.value}!`);
+      updateUnoStateAfterHandChange(next, currentPlayer, events);
+
+      if (checkWinConditions(next, events)) return { state: next, events };
+
+      if (next.rules.sevenZero && firstFace.value === 0) {
+        passAllHands(next, events);
+        if (checkWinConditions(next, events)) return { state: next, events };
+        passTurn(next, 1, events);
+        return { state: next, events };
+      }
+      if (next.rules.sevenZero && firstFace.value === 7) {
+        const opponents = getAlivePlayers(next).filter((p) => p.id !== currentPlayer.id);
+        if (opponents.length === 1) {
+          swapHands(next, currentPlayer, opponents[0], events);
+          if (checkWinConditions(next, events)) return { state: next, events };
+          passTurn(next, 1, events);
+          return { state: next, events };
+        }
+        if (action.targetId && action.targetId !== currentPlayer.id) {
+          const target = getPlayerById(next, action.targetId);
+          if (target && !target.isEliminated) {
+            swapHands(next, currentPlayer, target, events);
+            if (checkWinConditions(next, events)) return { state: next, events };
+            passTurn(next, 1, events);
+            return { state: next, events };
+          }
+        }
+        next.pendingAction = {
+          type: 'select_target',
+          playerId: currentPlayer.id,
+          purpose: 'swap_7',
+          cardId: lastCard.id,
+        };
+        return { state: next, events };
+      }
+
+      passTurn(next, 1, events);
+      return { state: next, events };
+    }
+
+    if (allDrawStack) {
+      if (!next.rules.multiPlayDrawStack) {
+        return { state, events: [], error: 'Luật đánh cộng dồn nhiều lá + đang tắt' };
+      }
+
+      const prevColor = next.activeColor;
+      const wasStacking = next.pendingDraw !== null && next.pendingDraw.amount > 0;
+      const hadMatchingColorBeforePlay = currentPlayer.hand.some(
+        (c) => !idSet.has(c.id) && getActiveFace(c, next.side).color === prevColor
+      );
+
+      const batchDraw = faces.reduce((sum, f) => sum + getDrawValue(f), 0);
+      const newAmount = (next.pendingDraw?.amount ?? 0) + batchDraw;
+      const reverseFlips = faces.filter(
+        (f) => f.kind === 'reverse_draw2' || f.kind === 'wild_reverse_draw4'
+      ).length;
+      const hasWildDraw = faces.some((f) => f.color === 'wild');
+      const hasMythic99 = faces.some((f) => f.kind === 'wild_99');
+      const hasChallengeableCard = faces.some(
+        (f) =>
+          f.kind === 'wild_draw4' ||
+          f.kind === 'wild_99' ||
+          (next.rules.preset === 'flip' && f.kind === 'wild_draw2')
+      );
+
+      let strongestFace = lastFace;
+      let strongestVal = getDrawValue(lastFace);
+      for (const f of faces) {
+        const v = getDrawValue(f);
+        if (v >= strongestVal) {
+          strongestVal = v;
+          strongestFace = f;
+        }
+      }
+
+      currentPlayer.hand = currentPlayer.hand.filter((c) => !idSet.has(c.id));
+      next.discardPile.push(...cards);
+      next.lastPlayedCard = lastCard;
+      next.lastPlayedBy = currentPlayer.id;
+      next.drawnPlayableCardId = null;
+
+      cards.forEach((c, idx) => {
+        events.push({
+          type: 'CARD_PLAYED',
+          playerId: currentPlayer.id,
+          playerName: currentPlayer.name,
+          card: c,
+          face: faces[idx],
+        });
+      });
+
+      if (reverseFlips % 2 === 1) {
+        next.direction = next.direction === 1 ? -1 : 1;
+        events.push({ type: 'DIRECTION_REVERSED', direction: next.direction });
+      }
+
+      const aliveCount = getAlivePlayers(next).length;
+      const casterIdx = getPlayerIndexById(next, currentPlayer.id);
+      const victimIdx =
+        aliveCount === 2 && reverseFlips % 2 === 1
+          ? casterIdx
+          : getNextAliveIndex(next, casterIdx, 1);
+      const victim = next.players[victimIdx];
+      const sideColors = getSideColors(next.side);
+
+      if (hasMythic99) {
+        events.push({
+          type: 'MYTHIC_99',
+          playerId: currentPlayer.id,
+          targetId: victim.id,
+          totalStack: newAmount,
+          instantKO: next.rules.mercyThreshold > 0,
+        });
+      }
+
+      pushLog(
+        next,
+        `${currentPlayer.name} xả combo ${cards.length} lá + (+${batchDraw}, tổng stack +${newAmount})!`
+      );
+      updateUnoStateAfterHandChange(next, currentPlayer, events);
+
+      // If caster empties hand with this combo, apply draw penalty immediately and win round
+      if (currentPlayer.hand.length === 0) {
+        safeDrawCards(next, victim.id, newAmount, `Combo +${newAmount}`, events, rng);
+        next.pendingDraw = null;
+        checkWinConditions(next, events);
+        return { state: next, events };
+      }
+
+      const canChallengeThis =
+        !wasStacking && next.rules.wildDraw4Challenge && hasChallengeableCard;
+
+      if (hasWildDraw) {
+        if (!canChallengeThis) {
+          next.pendingDraw = {
+            amount: newAmount,
+            lastKind: strongestFace.kind,
+            lastDrawValue: strongestVal,
+            attackerId: currentPlayer.id,
+          };
+          events.push({ type: 'STACK_UPDATED', amount: newAmount, lastKind: strongestFace.kind });
+        } else {
+          next.pendingDraw = null;
+        }
+
+        if (action.chosenColor && sideColors.includes(action.chosenColor)) {
+          next.activeColor = action.chosenColor;
+          events.push({ type: 'COLOR_CHANGED', color: action.chosenColor, playerId: currentPlayer.id });
+          if (canChallengeThis) {
+            next.pendingAction = {
+              type: 'challenge_w4',
+              challengerId: victim.id,
+              accusedId: currentPlayer.id,
+              penalty: newAmount,
+              prevColor,
+              guilty: hadMatchingColorBeforePlay,
+              cardId: lastCard.id,
+            };
+          } else {
+            next.currentPlayerIndex = victimIdx;
+            next.turnNumber += 1;
+            next.turnStartedAt = Date.now();
+            next.drawnPlayableCardId = null;
+          }
+          return { state: next, events };
+        }
+
+        if (canChallengeThis) {
+          next.pendingAction = {
+            type: 'choose_color',
+            playerId: currentPlayer.id,
+            cardId: lastCard.id,
+            purpose: 'wild',
+            afterDraw: newAmount,
+            nextVictimId: victim.id,
+          };
+          const meta = next.pendingAction as typeof next.pendingAction & {
+            _challengePrevColor?: ActiveColor;
+            _challengeGuilty?: boolean;
+          };
+          meta._challengePrevColor = prevColor;
+          meta._challengeGuilty = hadMatchingColorBeforePlay;
+          return { state: next, events };
+        }
+
+        next.pendingAction = {
+          type: 'choose_color',
+          playerId: currentPlayer.id,
+          cardId: lastCard.id,
+          purpose: 'stack_wild',
+          afterDraw: newAmount,
+          nextVictimId: victim.id,
+        };
+        return { state: next, events };
+      }
+
+      // Colored draw-stack combo (no wild color pick needed)
+      next.activeColor = lastFace.color as ActiveColor;
+      next.pendingDraw = {
+        amount: newAmount,
+        lastKind: strongestFace.kind,
+        lastDrawValue: strongestVal,
+        attackerId: currentPlayer.id,
+      };
+      events.push({ type: 'STACK_UPDATED', amount: newAmount, lastKind: strongestFace.kind });
+      next.currentPlayerIndex = victimIdx;
+      next.turnNumber += 1;
+      next.turnStartedAt = Date.now();
+      next.drawnPlayableCardId = null;
+      return { state: next, events };
+    }
+
+    return {
+      state,
+      events: [],
+      error: 'Các lá bài đã chọn không cùng số hoặc không phải cùng nhóm lá +',
+    };
   }
 
   if (action.type === 'DRAW_CARD') {

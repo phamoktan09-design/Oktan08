@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { AlertTriangle, ArrowDownUp, Hand, Layers } from 'lucide-react';
-import { getActiveFace } from '../engine/decks';
+import { AlertTriangle, ArrowDownUp, Check, Hand, Layers, X } from 'lucide-react';
+import { getActiveFace, getDrawValue, isDrawStackCard } from '../engine/decks';
 import { Card, CardSide, QUICK_EMOTES, SanitizedPlayer } from '../engine/types';
 import { UnoCard } from './UnoCard';
 
@@ -17,6 +17,8 @@ const COLOR_ORDER: Record<string, number> = {
   wild: 4,
 };
 
+type ComboMode = 'same_number' | 'draw_stack' | null;
+
 interface PlayerHandProps {
   hand: Card[];
   side: CardSide;
@@ -27,8 +29,11 @@ interface PlayerHandProps {
   pendingDrawAmount: number;
   myPlayer: SanitizedPlayer | undefined;
   unoRule: 'manual' | 'auto';
+  multiPlaySameNumber: boolean;
+  multiPlayDrawStack: boolean;
   vulnerableOpponents: SanitizedPlayer[];
   onPlayCard: (card: Card, isJumpIn: boolean) => void;
+  onPlayMultiCards: (cards: Card[]) => void;
   onDrawOrPass: () => void;
   onCallUno: () => void;
   onCatchUno: (targetId: string) => void;
@@ -45,14 +50,156 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
   pendingDrawAmount,
   myPlayer,
   unoRule,
+  multiPlaySameNumber,
+  multiPlayDrawStack,
   vulnerableOpponents,
   onPlayCard,
+  onPlayMultiCards,
   onDrawOrPass,
   onCallUno,
   onCatchUno,
   onEmote,
 }) => {
   const [sorted, setSorted] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  const multiEnabled = (multiPlaySameNumber || multiPlayDrawStack) && !drawnPlayableCardId;
+
+  // Keep selectedIds valid if hand/turn changes
+  useEffect(() => {
+    if (!isMyTurn || !multiEnabled) {
+      if (selectedIds.length > 0) setSelectedIds([]);
+      return;
+    }
+    const validSet = new Set(hand.map((c) => c.id));
+    setSelectedIds((prev) => {
+      const next = prev.filter((id) => validSet.has(id));
+      if (next.length > 0 && !playableIds.has(next[0])) return [];
+      return next.length === prev.length ? prev : next;
+    });
+  }, [hand, isMyTurn, multiEnabled, playableIds]);
+
+  const cardById = useMemo(() => {
+    const map = new Map<string, Card>();
+    hand.forEach((c) => map.set(c.id, c));
+    return map;
+  }, [hand]);
+
+  const selectedCards = useMemo(
+    () => selectedIds.map((id) => cardById.get(id)).filter((c): c is Card => Boolean(c)),
+    [selectedIds, cardById]
+  );
+
+  const anchorCard = selectedCards[0] ?? null;
+  const anchorFace = anchorCard ? getActiveFace(anchorCard, side) : null;
+
+  const comboMode: ComboMode = useMemo(() => {
+    if (!anchorFace) return null;
+    if (multiPlaySameNumber && pendingDrawAmount <= 0 && anchorFace.kind === 'number') {
+      return 'same_number';
+    }
+    if (multiPlayDrawStack && isDrawStackCard(anchorFace)) {
+      return 'draw_stack';
+    }
+    return null;
+  }, [anchorFace, multiPlaySameNumber, multiPlayDrawStack, pendingDrawAmount]);
+
+  const isCompatibleWithCombo = (card: Card): boolean => {
+    if (!anchorFace || !comboMode) return false;
+    const face = getActiveFace(card, side);
+    if (comboMode === 'same_number') {
+      return face.kind === 'number' && face.value === anchorFace.value;
+    }
+    return isDrawStackCard(face);
+  };
+
+  const compatibleCardsForAnchor = useMemo(() => {
+    if (!comboMode || !anchorCard) return [];
+    return hand.filter((c) => isCompatibleWithCombo(c));
+  }, [hand, comboMode, anchorCard, anchorFace, side]);
+
+  const getCompanionsForCard = (card: Card): Card[] => {
+    const face = getActiveFace(card, side);
+    if (multiPlaySameNumber && pendingDrawAmount <= 0 && face.kind === 'number') {
+      return hand.filter((c) => {
+        if (c.id === card.id) return false;
+        const f = getActiveFace(c, side);
+        return f.kind === 'number' && f.value === face.value;
+      });
+    }
+    if (multiPlayDrawStack && isDrawStackCard(face)) {
+      return hand.filter((c) => c.id !== card.id && isDrawStackCard(getActiveFace(c, side)));
+    }
+    return [];
+  };
+
+  const handleCardClick = (card: Card, isJumpPlayable: boolean) => {
+    if (isJumpPlayable || !isMyTurn || !multiEnabled) {
+      onPlayCard(card, isJumpPlayable);
+      return;
+    }
+
+    const existingIdx = selectedIds.indexOf(card.id);
+    if (existingIdx !== -1) {
+      // Double-tapping a single selected card plays it immediately
+      if (selectedIds.length === 1) {
+        setSelectedIds([]);
+        onPlayCard(card, false);
+        return;
+      }
+      // Remove card from batch (if removing anchor, clear rest if new anchor wouldn't be playable)
+      const next = selectedIds.filter((id) => id !== card.id);
+      if (existingIdx === 0 && next.length > 0 && !playableIds.has(next[0])) {
+        setSelectedIds([]);
+      } else {
+        setSelectedIds(next);
+      }
+      return;
+    }
+
+    if (selectedIds.length === 0) {
+      const companions = getCompanionsForCard(card);
+      if (companions.length === 0) {
+        onPlayCard(card, false);
+        return;
+      }
+      setSelectedIds([card.id]);
+      return;
+    }
+
+    if (isCompatibleWithCombo(card)) {
+      setSelectedIds((prev) => [...prev, card.id]);
+      return;
+    }
+
+    // Clicked an unrelated playable card -> switch selection or play immediately
+    if (playableIds.has(card.id)) {
+      const companions = getCompanionsForCard(card);
+      if (companions.length === 0) {
+        setSelectedIds([]);
+        onPlayCard(card, false);
+      } else {
+        setSelectedIds([card.id]);
+      }
+    }
+  };
+
+  const handlePlaySelected = () => {
+    if (selectedCards.length === 0) return;
+    const batch = selectedCards.slice();
+    setSelectedIds([]);
+    if (batch.length === 1) {
+      onPlayCard(batch[0], false);
+    } else {
+      onPlayMultiCards(batch);
+    }
+  };
+
+  const handleSelectAllCompatible = () => {
+    if (!anchorCard || !comboMode) return;
+    const rest = compatibleCardsForAnchor.filter((c) => c.id !== anchorCard.id).map((c) => c.id);
+    setSelectedIds([anchorCard.id, ...rest]);
+  };
 
   const displayedHand = useMemo(() => {
     if (!sorted) return hand;
@@ -78,8 +225,56 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
     hand.length > 0 &&
     !myPlayer.calledUno;
 
+  const comboDrawSum =
+    comboMode === 'draw_stack'
+      ? selectedCards.reduce((sum, c) => sum + getDrawValue(getActiveFace(c, side)), 0)
+      : 0;
+
   return (
     <div className="relative z-20 flex w-full flex-col items-center gap-1.5 pb-2 pt-1 px-2">
+      {/* Multi-card combo action bar */}
+      {isMyTurn && selectedCards.length > 0 && comboMode && (
+        <div
+          data-testid="multi-play-bar"
+          className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-amber-300/60 bg-black/85 px-3 py-1.5 text-xs shadow-[0_8px_24px_rgba(0,0,0,0.65)]"
+        >
+          <span className="font-semibold text-amber-200 whitespace-nowrap">
+            {comboMode === 'same_number'
+              ? `Đã chọn ${selectedCards.length} lá số ${anchorFace?.value}`
+              : `Đã chọn ${selectedCards.length} lá + (+${comboDrawSum})`}
+          </span>
+
+          {compatibleCardsForAnchor.length > selectedCards.length && (
+            <button
+              type="button"
+              onClick={handleSelectAllCompatible}
+              className="rounded-lg border border-cyan-300/50 bg-cyan-500/20 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/35 whitespace-nowrap"
+            >
+              Chọn tất cả ({compatibleCardsForAnchor.length})
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handlePlaySelected}
+            className="flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-display font-bold text-slate-950 hover:bg-amber-300 whitespace-nowrap"
+          >
+            <Check className="h-3.5 w-3.5" />
+            <span>Đánh {selectedCards.length} lá</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSelectedIds([])}
+            className="flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2 py-1 text-[11px] font-semibold text-white/85 hover:bg-white/20 whitespace-nowrap"
+            aria-label="Bỏ chọn"
+          >
+            <X className="h-3 w-3" />
+            <span>Bỏ chọn</span>
+          </button>
+        </div>
+      )}
+
       {/* Action Bar */}
       <div className="flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-1">
         {/* Left: Sort + Emotes */}
@@ -192,9 +387,13 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
               const t = count <= 1 ? 0 : idx / (count - 1) - 0.5; // -0.5..0.5
               const angle = count > 18 ? t * 6 : t * Math.min(18, count * 1.4) * 2;
               const archY = count > 18 ? 0 : Math.abs(t) * Math.min(10, count * 1.2);
-              const isNormalPlayable = isMyTurn && playableIds.has(card.id);
+              const selectedOrder = selectedIds.indexOf(card.id);
+              const isSelected = selectedOrder !== -1;
+              const isComboCompanion =
+                isMyTurn && selectedIds.length > 0 && !isSelected && isCompatibleWithCombo(card);
+              const isNormalPlayable = isMyTurn && (playableIds.has(card.id) || isComboCompanion);
               const isJumpPlayable = !isMyTurn && jumpInIds.has(card.id);
-              const canClick = isNormalPlayable || isJumpPlayable;
+              const canClick = isNormalPlayable || isJumpPlayable || isSelected;
 
               return (
                 <motion.div
@@ -202,15 +401,21 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
                   layout="position"
                   initial={{ y: 28, opacity: 0, scale: 0.85 }}
                   animate={{
-                    y: isNormalPlayable ? archY - 12 : isJumpPlayable ? archY - 8 : archY,
-                    rotate: angle,
+                    y: isSelected
+                      ? archY - 26
+                      : isNormalPlayable
+                      ? archY - 12
+                      : isJumpPlayable
+                      ? archY - 8
+                      : archY,
+                    rotate: isSelected ? angle * 0.4 : angle,
                     opacity: 1,
-                    scale: 1,
+                    scale: isSelected ? 1.06 : 1,
                   }}
                   transition={{ type: 'spring', stiffness: 360, damping: 26 }}
                   style={{
                     marginLeft: idx === 0 ? 0 : overlapPx,
-                    zIndex: canClick ? 30 + idx : idx,
+                    zIndex: isSelected ? 70 + selectedOrder : canClick ? 30 + idx : idx,
                   }}
                   className="relative hover:!z-[99]"
                 >
@@ -219,11 +424,21 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
                     side={side}
                     size="md"
                     playable={canClick}
-                    dimmed={isMyTurn && !isNormalPlayable}
+                    dimmed={isMyTurn && !isNormalPlayable && !isSelected}
                     disabled={!canClick}
-                    onClick={canClick ? () => onPlayCard(card, isJumpPlayable) : undefined}
+                    onClick={canClick ? () => handleCardClick(card, isJumpPlayable) : undefined}
                   />
-                  {isJumpPlayable && (
+                  {isSelected && (
+                    <span className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 flex h-5 min-w-5 items-center justify-center rounded-full border border-slate-950 bg-amber-400 px-1 text-[10px] font-display font-bold text-slate-950 shadow-lg">
+                      #{selectedOrder + 1}
+                    </span>
+                  )}
+                  {!isSelected && isComboCompanion && (
+                    <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 rounded bg-cyan-400 px-1 py-0.5 text-[9px] font-display font-bold text-slate-950 shadow whitespace-nowrap">
+                      +GHÉP
+                    </span>
+                  )}
+                  {!isSelected && !isComboCompanion && isJumpPlayable && (
                     <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 rounded bg-cyan-400 px-1 py-0.5 text-[9px] font-display font-bold text-slate-950 shadow whitespace-nowrap">
                       JUMP!
                     </span>

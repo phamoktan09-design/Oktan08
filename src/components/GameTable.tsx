@@ -48,6 +48,7 @@ interface GameTableProps {
   onOpenExportZip: () => void;
   onLeaveRoom: () => void;
   onPlayCard: (card: Card, isJumpIn: boolean) => void;
+  onPlayMultiCards: (cards: Card[]) => void;
   onDrawOrPass: () => void;
   onCallUno: () => void;
   onCatchUno: (targetId: string) => void;
@@ -73,6 +74,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   onOpenExportZip,
   onLeaveRoom,
   onPlayCard,
+  onPlayMultiCards,
   onDrawOrPass,
   onCallUno,
   onCatchUno,
@@ -563,8 +565,11 @@ export const GameTable: React.FC<GameTableProps> = ({
           pendingDrawAmount={stackAmount}
           myPlayer={myPlayer}
           unoRule={view.rules.unoRule}
+          multiPlaySameNumber={view.rules.multiPlaySameNumber}
+          multiPlayDrawStack={view.rules.multiPlayDrawStack}
           vulnerableOpponents={vulnerableOpponents}
           onPlayCard={onPlayCard}
+          onPlayMultiCards={onPlayMultiCards}
           onDrawOrPass={onDrawOrPass}
           onCallUno={onCallUno}
           onCatchUno={onCatchUno}

@@ -33,7 +33,7 @@ export const TestRunnerModal: React.FC<TestRunnerModalProps> = ({
           <div>
             <h2 className="font-display text-xl font-bold text-white">Kiểm thử tự động UNO Arena Pro</h2>
             <p className="text-xs text-white/70 mt-0.5">
-              16 nhóm unit test luật chơi + mô phỏng fuzz 50 ván Bot vs Bot
+              17 nhóm unit test luật chơi + mô phỏng fuzz 50 ván Bot vs Bot
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -76,7 +76,7 @@ export const TestRunnerModal: React.FC<TestRunnerModalProps> = ({
         {/* Test List */}
         <div className="thin-scroll flex-1 overflow-y-auto px-5 py-3 space-y-2">
           {!summary && running && (
-            <div className="py-16 text-center text-sm text-white/70">Đang chạy 16 nhóm kiểm thử & 50 ván fuzz...</div>
+            <div className="py-16 text-center text-sm text-white/70">Đang chạy 17 nhóm kiểm thử &amp; 50 ván fuzz...</div>
           )}
           {summary?.results.map((r) => (
             <div

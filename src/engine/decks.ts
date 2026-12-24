@@ -14,6 +14,9 @@ export function getPresetRules(preset: PresetId): RulesConfig {
     case 'classic':
       return {
         preset: 'classic',
+        startingCards: 7,
+        multiPlaySameNumber: false,
+        multiPlayDrawStack: false,
         stacking: 'off',
         drawRule: 'draw_one',
         sevenZero: false,
@@ -39,6 +42,9 @@ export function getPresetRules(preset: PresetId): RulesConfig {
     case 'no_mercy':
       return {
         preset: 'no_mercy',
+        startingCards: 7,
+        multiPlaySameNumber: false,
+        multiPlayDrawStack: false,
         stacking: 'no_mercy',
         drawRule: 'draw_until_playable',
         sevenZero: true,
@@ -64,6 +70,9 @@ export function getPresetRules(preset: PresetId): RulesConfig {
     case 'flip':
       return {
         preset: 'flip',
+        startingCards: 7,
+        multiPlaySameNumber: false,
+        multiPlayDrawStack: false,
         stacking: 'off',
         drawRule: 'draw_one',
         sevenZero: false,
@@ -89,6 +98,9 @@ export function getPresetRules(preset: PresetId): RulesConfig {
     case 'all_wild':
       return {
         preset: 'all_wild',
+        startingCards: 7,
+        multiPlaySameNumber: false,
+        multiPlayDrawStack: false,
         stacking: 'off',
         drawRule: 'draw_one',
         sevenZero: false,
@@ -114,6 +126,9 @@ export function getPresetRules(preset: PresetId): RulesConfig {
     case 'chaos_99':
       return {
         preset: 'chaos_99',
+        startingCards: 7,
+        multiPlaySameNumber: false,
+        multiPlayDrawStack: false,
         stacking: 'no_mercy',
         drawRule: 'draw_until_playable',
         sevenZero: true,

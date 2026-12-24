@@ -1122,6 +1122,39 @@ export default function App() {
     [view, dispatchAction]
   );
 
+  const handlePlayMultiCards = useCallback(
+    (cards: Card[]) => {
+      if (!view || cards.length === 0) return;
+      if (cards.length === 1) {
+        dispatchAction({ type: 'PLAY_CARD', playerId: myIdRef.current, cardId: cards[0].id });
+      } else {
+        dispatchAction({
+          type: 'PLAY_MULTI_CARDS',
+          playerId: myIdRef.current,
+          cardIds: cards.map((c) => c.id),
+        });
+      }
+    },
+    [view, dispatchAction]
+  );
+
+  const handleTestAudio = useCallback(() => {
+    setMuted(false);
+    soundFX.setMuted(false);
+    soundFX.testChime();
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      soundFX.setMuted(next);
+      if (!next) {
+        soundFX.testChime();
+      }
+      return next;
+    });
+  }, []);
+
   const handleDrawOrPass = useCallback(() => {
     if (!view) return;
     if (view.drawnPlayableCardId) {
@@ -1173,6 +1206,7 @@ export default function App() {
           onOpenRules={() => setShowRules(true)}
           onOpenTests={handleRunTests}
           onOpenExportZip={() => setShowExportZip(true)}
+          onTestAudio={handleTestAudio}
         />
       ) : (
         <GameTable
@@ -1186,7 +1220,7 @@ export default function App() {
           playerExpressions={playerExpressions}
           speechBubbles={speechBubbles}
           shakingPlayerIds={shakingPlayerIds}
-          onToggleMute={() => setMuted((m) => !m)}
+          onToggleMute={handleToggleMute}
           onToggleShake={() => setShakeEnabled((s) => !s)}
           onToggleFastMode={() => setFastMode((f) => !f)}
           onOpenRules={() => setShowRules(true)}
@@ -1194,6 +1228,7 @@ export default function App() {
           onOpenExportZip={() => setShowExportZip(true)}
           onLeaveRoom={handleLeaveRoom}
           onPlayCard={handlePlayCard}
+          onPlayMultiCards={handlePlayMultiCards}
           onDrawOrPass={handleDrawOrPass}
           onCallUno={() => dispatchAction({ type: 'CALL_UNO', playerId: myIdRef.current })}
           onCatchUno={(targetId) => dispatchAction({ type: 'CATCH_UNO', playerId: myIdRef.current, targetId })}

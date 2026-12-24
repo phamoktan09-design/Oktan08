@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   FlaskConical,
+  Minus,
   Play,
   Plus,
   QrCode,
@@ -15,6 +16,7 @@ import {
   SlidersHorizontal,
   Trash2,
   Users,
+  Volume2,
   Wifi,
 } from 'lucide-react';
 import { buildDeckForRules } from '../engine/decks';
@@ -64,6 +66,7 @@ interface LobbyScreenProps {
   onOpenRules: () => void;
   onOpenTests: () => void;
   onOpenExportZip: () => void;
+  onTestAudio: () => void;
 }
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
@@ -93,6 +96,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onOpenRules,
   onOpenTests,
   onOpenExportZip,
+  onTestAudio,
 }) => {
   const [showAdvancedRules, setShowAdvancedRules] = useState(false);
   const [copiedType, setCopiedType] = useState<'none' | 'code' | 'link'>('none');
@@ -126,6 +130,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={onTestAudio}
+            className="flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap"
+            aria-label="Thử âm thanh"
+            title="Bấm để mở khóa & kiểm tra loa"
+          >
+            <Volume2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Thử âm thanh</span>
+          </button>
+          <button
+            type="button"
             onClick={onOpenExportZip}
             className="flex items-center gap-1.5 rounded-lg border border-amber-300/50 bg-amber-400/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-400/25 whitespace-nowrap"
             aria-label="Tải mã nguồn dự án .ZIP"
@@ -148,7 +162,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             aria-label="Mở hệ thống tự kiểm thử"
           >
             <FlaskConical className="h-3.5 w-3.5 text-amber-300" />
-            <span className="hidden sm:inline">Kiểm thử (16)</span>
+            <span className="hidden sm:inline">Kiểm thử (17)</span>
           </button>
         </div>
       </header>
@@ -476,6 +490,71 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
             {showAdvancedRules && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/10 text-xs">
+                {/* Starting Cards Count (4..15) */}
+                <div className="sm:col-span-2 flex flex-col gap-2 rounded-xl border border-amber-300/25 bg-white/[0.04] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="starting-cards-slider" className="font-semibold text-white">
+                      Số lá chia đầu ván
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={(inRoom && !isHost) || rules.startingCards <= 4}
+                        onClick={() =>
+                          onUpdateRules((p) => ({
+                            ...p,
+                            startingCards: Math.max(4, (p.startingCards || 7) - 1),
+                          }))
+                        }
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/20 bg-black/45 text-white hover:bg-white/15 disabled:opacity-35"
+                        aria-label="Giảm số lá chia đầu ván"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <span
+                        data-testid="starting-cards-value"
+                        className="min-w-[52px] text-center font-display text-sm font-bold text-amber-300 tabular-nums"
+                      >
+                        {rules.startingCards} lá
+                      </span>
+                      <button
+                        type="button"
+                        disabled={(inRoom && !isHost) || rules.startingCards >= 15}
+                        onClick={() =>
+                          onUpdateRules((p) => ({
+                            ...p,
+                            startingCards: Math.min(15, (p.startingCards || 7) + 1),
+                          }))
+                        }
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/20 bg-black/45 text-white hover:bg-white/15 disabled:opacity-35"
+                        aria-label="Tăng số lá chia đầu ván"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-white/55 tabular-nums">4</span>
+                    <input
+                      id="starting-cards-slider"
+                      type="range"
+                      min={4}
+                      max={15}
+                      step={1}
+                      disabled={inRoom && !isHost}
+                      value={rules.startingCards}
+                      onChange={(e) =>
+                        onUpdateRules((p) => ({
+                          ...p,
+                          startingCards: Math.max(4, Math.min(15, Number(e.target.value))),
+                        }))
+                      }
+                      className="flex-1 accent-amber-400 cursor-pointer"
+                    />
+                    <span className="text-[11px] text-white/55 tabular-nums">15</span>
+                  </div>
+                </div>
+
                 {/* Stacking */}
                 <label className="flex flex-col gap-1">
                   <span className="text-white/70 font-medium">Cộng dồn (Stacking)</span>
@@ -487,7 +566,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       onUpdateRules((prev) => ({
                         ...prev,
                         stacking: val,
-                        wildDraw4Challenge: val === 'off' ? prev.wildDraw4Challenge : false,
+                        wildDraw4Challenge:
+                          val === 'off' || prev.multiPlayDrawStack ? prev.wildDraw4Challenge : false,
                       }));
                     }}
                     className="rounded-lg border border-white/15 bg-[#06221d] px-2.5 py-2 text-white"
@@ -609,16 +689,59 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   </label>
                   <label
                     className={`flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-2.5 py-2 ${
-                      rules.stacking !== 'off' ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
+                      rules.stacking !== 'off' && !rules.multiPlayDrawStack
+                        ? 'opacity-45 cursor-not-allowed'
+                        : 'cursor-pointer'
                     }`}
                   >
                     <input
                       type="checkbox"
-                      disabled={(inRoom && !isHost) || rules.stacking !== 'off'}
-                      checked={rules.stacking === 'off' && rules.wildDraw4Challenge}
+                      disabled={(inRoom && !isHost) || (rules.stacking !== 'off' && !rules.multiPlayDrawStack)}
+                      checked={(rules.stacking === 'off' || rules.multiPlayDrawStack) && rules.wildDraw4Challenge}
                       onChange={(e) => onUpdateRules((p) => ({ ...p, wildDraw4Challenge: e.target.checked }))}
                     />
-                    <span>Challenge +4{rules.stacking !== 'off' ? ' (tắt khi Cộng dồn)' : ''}</span>
+                    <span>
+                      Challenge +4/+99
+                      {rules.stacking !== 'off' && !rules.multiPlayDrawStack ? ' (tắt khi Cộng dồn)' : ''}
+                    </span>
+                  </label>
+                </div>
+
+                {/* Multi-play combo options */}
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="flex items-start gap-2.5 rounded-xl border border-cyan-400/30 bg-cyan-950/25 px-3 py-2.5 cursor-pointer hover:bg-cyan-950/40">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 shrink-0"
+                      disabled={inRoom && !isHost}
+                      checked={rules.multiPlaySameNumber}
+                      onChange={(e) =>
+                        onUpdateRules((p) => ({ ...p, multiPlaySameNumber: e.target.checked }))
+                      }
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-bold text-cyan-200">Đánh nhiều lá cùng số</span>
+                      <span className="block text-[11px] text-white/65 leading-snug">
+                        Cùng màu hoặc khác màu đều được, không giới hạn số lượng lá.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2.5 rounded-xl border border-amber-400/35 bg-amber-950/25 px-3 py-2.5 cursor-pointer hover:bg-amber-950/40">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 shrink-0"
+                      disabled={inRoom && !isHost}
+                      checked={rules.multiPlayDrawStack}
+                      onChange={(e) =>
+                        onUpdateRules((p) => ({ ...p, multiPlayDrawStack: e.target.checked }))
+                      }
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-bold text-amber-200">Đánh cộng dồn nhiều lá + cùng lúc</span>
+                      <span className="block text-[11px] text-white/65 leading-snug">
+                        Gom đánh hết các lá + trên tay; có +4/+99 vẫn chọn màu &amp; vẫn bị thách đấu.
+                      </span>
+                    </span>
                   </label>
                 </div>
 
