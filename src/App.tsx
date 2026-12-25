@@ -41,7 +41,7 @@ import {
   RulesConfig,
   SanitizedGameView,
 } from './engine/types';
-import { ConnectionStatus, generateRoomCode, PeerManager } from './net/peerManager';
+import { ConnectionRoute, ConnectionStatus, generateRoomCode, PeerManager } from './net/peerManager';
 
 function getStoredPlayerId(): string {
   // Use sessionStorage so opening 2 tabs in the same browser gives each tab a UNIQUE playerId!
@@ -89,6 +89,7 @@ export default function App() {
   });
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('idle');
   const [connectionDetail, setConnectionDetail] = useState<string>('');
+  const [connectionRoute, setConnectionRoute] = useState<ConnectionRoute>('unknown');
   const [pingMs, setPingMs] = useState<number | null>(null);
 
   // Authoritative host state ref + rendered sanitized view
@@ -805,6 +806,7 @@ export default function App() {
         setConnectionDetail(detail || '');
       },
       onPingUpdate: (ms) => setPingMs(ms),
+      onRouteChange: (route) => setConnectionRoute(route),
       onClientJoin: (connId, pid, name, avId) => {
         const cur = hostStateRef.current;
         if (!cur) return;
@@ -890,6 +892,7 @@ export default function App() {
         setConnectionDetail(detail || '');
       },
       onPingUpdate: (ms) => setPingMs(ms),
+      onRouteChange: (route) => setConnectionRoute(route),
       onWelcome: (assignedPid, welcomeView) => {
         myIdRef.current = assignedPid;
         try {
@@ -917,6 +920,7 @@ export default function App() {
         setRole('offline');
         setRoomCode('');
         setConnectionStatus('idle');
+        setConnectionRoute('unknown');
       },
     });
     peerRef.current = mgr;
@@ -939,6 +943,7 @@ export default function App() {
     setView(null);
     setConnectionStatus('idle');
     setConnectionDetail('');
+    setConnectionRoute('unknown');
     setPingMs(null);
     setRoulette(null);
     setShowdown(null);
@@ -1203,6 +1208,7 @@ export default function App() {
           players={view?.players ?? []}
           connectionStatus={connectionStatus}
           connectionDetail={connectionDetail}
+          connectionRoute={connectionRoute}
           pingMs={pingMs}
           onNameChange={setPlayerName}
           onAvatarChange={setAvatarId}

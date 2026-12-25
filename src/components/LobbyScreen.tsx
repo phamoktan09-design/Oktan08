@@ -32,7 +32,13 @@ import {
   TurnTimerRule,
   UnoRule,
 } from '../engine/types';
-import { ConnectionStatus } from '../net/peerManager';
+import {
+  clearCustomTurnConfig,
+  ConnectionRoute,
+  ConnectionStatus,
+  loadCustomTurnConfig,
+  saveCustomTurnConfig,
+} from '../net/peerManager';
 import { PlayerAvatar } from './Avatars';
 import { CharacterFigureSVG } from './SeatedCharacter';
 import { UnoCard } from './UnoCard';
@@ -50,6 +56,7 @@ interface LobbyScreenProps {
   players: SanitizedPlayer[];
   connectionStatus: ConnectionStatus;
   connectionDetail: string;
+  connectionRoute: ConnectionRoute;
   pingMs: number | null;
   onNameChange: (name: string) => void;
   onAvatarChange: (id: number) => void;
@@ -80,6 +87,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   players,
   connectionStatus,
   connectionDetail,
+  connectionRoute,
   pingMs,
   onNameChange,
   onAvatarChange,
@@ -99,7 +107,29 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onTestAudio,
 }) => {
   const [showAdvancedRules, setShowAdvancedRules] = useState(false);
+  const [showTurnSettings, setShowTurnSettings] = useState(false);
+  const [turnUrl, setTurnUrl] = useState(() => loadCustomTurnConfig().url);
+  const [turnUser, setTurnUser] = useState(() => loadCustomTurnConfig().username);
+  const [turnCred, setTurnCred] = useState(() => loadCustomTurnConfig().credential);
+  const [turnSavedNote, setTurnSavedNote] = useState<string>('');
   const [copiedType, setCopiedType] = useState<'none' | 'code' | 'link'>('none');
+
+  const hasSavedCustomTurn = Boolean(turnUrl.trim() && loadCustomTurnConfig().url === turnUrl.trim());
+
+  const handleSaveTurn = () => {
+    saveCustomTurnConfig({ url: turnUrl, username: turnUser, credential: turnCred });
+    setTurnSavedNote(turnUrl.trim() ? 'Đã lưu TURN riêng trên trình duyệt.' : 'Đang dùng danh sách STUN/TURN mặc định.');
+    window.setTimeout(() => setTurnSavedNote(''), 2500);
+  };
+
+  const handleResetTurn = () => {
+    clearCustomTurnConfig();
+    setTurnUrl('');
+    setTurnUser('');
+    setTurnCred('');
+    setTurnSavedNote('Đã xóa TURN riêng — dùng danh sách mặc định.');
+    window.setTimeout(() => setTurnSavedNote(''), 2500);
+  };
 
   const deckCount = buildDeckForRules(rules).length;
   const inviteLink =
@@ -270,8 +300,26 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <span>Chơi cùng bạn bè (P2P LAN / Online)</span>
               </div>
               {connectionStatus === 'connected' && (
-                <span className="text-[11px] font-semibold text-emerald-300 tabular-nums">
-                  {pingMs !== null ? `${pingMs} ms` : 'Online'}
+                <span
+                  data-testid="lobby-net-badge"
+                  className="text-[11px] font-semibold text-emerald-300 tabular-nums whitespace-nowrap"
+                >
+                  {connectionRoute === 'relay'
+                    ? pingMs !== null
+                      ? `TURN 4G · ${pingMs} ms`
+                      : 'TURN 4G'
+                    : connectionRoute === 'p2p'
+                    ? pingMs !== null
+                      ? `P2P · ${pingMs} ms`
+                      : 'P2P'
+                    : pingMs !== null
+                    ? `${pingMs} ms`
+                    : 'Online'}
+                </span>
+              )}
+              {connectionStatus === 'connecting' && (
+                <span className="text-[11px] font-semibold text-amber-300 whitespace-nowrap">
+                  {connectionDetail || 'Đang kết nối...'}
                 </span>
               )}
             </div>
@@ -338,9 +386,82 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   </div>
                 )}
 
+                {connectionStatus === 'connecting' && connectionDetail && (
+                  <div className="rounded-lg border border-amber-300/30 bg-amber-950/35 px-3 py-1.5 text-[11px] font-medium text-amber-200">
+                    {connectionDetail}
+                  </div>
+                )}
+
                 <p className="text-[11px] text-white/50">
                   Gửi link/QR cho bạn bè sau khi Publish app (khi đang ở preview nội bộ chỉ dùng test 2 tab).
                 </p>
+
+                {/* Collapsible 4G TURN override settings (stored locally in localStorage only) */}
+                <div className="border-t border-white/10 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowTurnSettings((v) => !v)}
+                    aria-expanded={showTurnSettings}
+                    className="flex w-full items-center justify-between text-left text-[11px] font-semibold text-white/75 hover:text-amber-200"
+                  >
+                    <span>
+                      Cài đặt mạng 4G (TURN tùy chọn)
+                      {hasSavedCustomTurn ? ' · Đang dùng riêng' : ''}
+                    </span>
+                    <span className="text-amber-300">{showTurnSettings ? 'Thu gọn' : 'Mở'}</span>
+                  </button>
+
+                  {showTurnSettings && (
+                    <div className="mt-2 space-y-2 rounded-xl border border-white/10 bg-black/40 p-2.5 text-[11px]">
+                      <p className="text-white/55 leading-snug">
+                        Để trống sẽ tự dùng danh sách STUN/TURN mặc định. Chỉ lưu trên trình duyệt này (localStorage).
+                      </p>
+                      <input
+                        type="text"
+                        value={turnUrl}
+                        onChange={(e) => setTurnUrl(e.target.value)}
+                        placeholder="URL TURN (vd: turn:server:443?transport=tcp)"
+                        aria-label="URL TURN"
+                        className="w-full rounded-lg border border-white/15 bg-black/55 px-2.5 py-1.5 text-white placeholder-white/35 focus:border-amber-300 focus:outline-none"
+                      />
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          type="text"
+                          value={turnUser}
+                          onChange={(e) => setTurnUser(e.target.value)}
+                          placeholder="username"
+                          aria-label="TURN username"
+                          className="w-full rounded-lg border border-white/15 bg-black/55 px-2.5 py-1.5 text-white placeholder-white/35 focus:border-amber-300 focus:outline-none"
+                        />
+                        <input
+                          type="password"
+                          value={turnCred}
+                          onChange={(e) => setTurnCred(e.target.value)}
+                          placeholder="credential"
+                          aria-label="TURN credential"
+                          className="w-full rounded-lg border border-white/15 bg-black/55 px-2.5 py-1.5 text-white placeholder-white/35 focus:border-amber-300 focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleSaveTurn}
+                          className="rounded-lg bg-emerald-500/85 px-2.5 py-1 font-bold text-slate-950 hover:bg-emerald-400"
+                        >
+                          Lưu
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleResetTurn}
+                          className="rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 font-semibold text-white/85 hover:bg-white/20"
+                        >
+                          Xóa / Mặc định
+                        </button>
+                        {turnSavedNote && <span className="text-emerald-300">{turnSavedNote}</span>}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </>
             ) : (
               <div className="space-y-3">
