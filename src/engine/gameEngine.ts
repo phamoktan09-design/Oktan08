@@ -2179,6 +2179,9 @@ export function applyAction(state: GameState, action: GameAction, rng: RNG = Mat
 export function sanitizeStateForPlayer(state: GameState, viewerId: string): SanitizedGameView {
   const viewer = getPlayerById(state, viewerId);
   const topDiscard = getTopDiscard(state);
+  const isFlip = state.rules.preset === 'flip';
+  const oppositeSide: CardSide = state.side === 'light' ? 'dark' : 'light';
+  const topDrawCard = state.drawPile.length > 0 ? state.drawPile[state.drawPile.length - 1] : null;
   return {
     phase: state.phase,
     roomCode: state.roomCode,
@@ -2199,11 +2202,15 @@ export function sanitizeStateForPlayer(state: GameState, viewerId: string): Sani
       isLinked: Boolean(
         state.drawnTogether && (state.drawnTogether.playerA === p.id || state.drawnTogether.playerB === p.id)
       ),
+      ...(isFlip && p.id !== viewerId
+        ? { visibleBackFaces: p.hand.map((c) => getActiveFace(c, oppositeSide)) }
+        : {}),
       lastEmote: p.lastEmote,
     })),
     myHand: viewer ? viewer.hand.slice() : [],
     myId: viewerId,
     drawPileCount: state.drawPile.length,
+    ...(isFlip ? { drawPileTopBackFace: topDrawCard ? getActiveFace(topDrawCard, oppositeSide) : null } : {}),
     topDiscard,
     discardCount: state.discardPile.length,
     currentPlayerIndex: state.currentPlayerIndex,

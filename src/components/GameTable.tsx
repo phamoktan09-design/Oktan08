@@ -352,10 +352,18 @@ export const GameTable: React.FC<GameTableProps> = ({
           className={`relative w-full max-w-[1260px] shrink-0 ${
             isMobile
               ? opponents.length >= 6
-                ? 'h-[126px] overflow-x-auto flex items-start gap-1.5 px-2'
+                ? view.rules.preset === 'flip'
+                  ? 'h-[146px] overflow-x-auto flex items-start gap-2 px-2'
+                  : 'h-[126px] overflow-x-auto flex items-start gap-1.5 px-2'
+                : view.rules.preset === 'flip'
+                ? 'h-[154px]'
                 : 'h-[138px]'
               : opponents.length >= 5
-              ? 'h-[205px]'
+              ? view.rules.preset === 'flip'
+                ? 'h-[232px]'
+                : 'h-[205px]'
+              : view.rules.preset === 'flip'
+              ? 'h-[202px]'
               : 'h-[175px]'
           }`}
           data-testid="opponents-arc"
@@ -366,6 +374,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               <SeatedCharacter
                 player={opp}
                 side={view.side}
+                isFlip={view.rules.preset === 'flip'}
                 isActive={isActive}
                 expression={getExpression(opp)}
                 speechBubble={speechBubbles[opp.id] ?? null}
@@ -486,24 +495,73 @@ export const GameTable: React.FC<GameTableProps> = ({
                     isMyTurn && playableIds.size === 0 ? 'scale-105 animate-pulse' : 'hover:scale-105 active:scale-95'
                   } ${!isMyTurn ? 'cursor-default opacity-95' : ''}`}
                 >
-                  <div className="absolute -bottom-1.5 -right-1.5 opacity-80">
-                    <UnoCard faceDown side={view.side} size={isMobile ? 'md' : 'lg'} />
-                  </div>
-                  <div className="absolute -bottom-0.5 -right-0.5 opacity-90">
-                    <UnoCard faceDown side={view.side} size={isMobile ? 'md' : 'lg'} />
-                  </div>
-                  <div className="relative">
-                    <UnoCard faceDown side={view.side} size={isMobile ? 'md' : 'lg'} />
-                    <span
-                      className={`absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded bg-black/80 px-2 py-0.5 font-bold tabular-nums shadow ${
-                        view.rules.infiniteDrawPile
-                          ? 'text-xs sm:text-sm text-cyan-300'
-                          : 'text-[10px] sm:text-[11px] text-white'
-                      }`}
-                    >
-                      {view.rules.infiniteDrawPile ? '∞' : view.drawPileCount}
-                    </span>
-                  </div>
+                  {view.rules.preset === 'flip' && view.drawPileTopBackFace ? (
+                    (() => {
+                      const backSide = view.side === 'light' ? 'dark' : 'light';
+                      return (
+                        <>
+                          <div className="absolute -bottom-1.5 -right-1.5 opacity-85">
+                            <UnoCard faceDown side={backSide} size={isMobile ? 'md' : 'lg'} />
+                          </div>
+                          <div className="absolute -bottom-0.5 -right-0.5 opacity-95">
+                            <UnoCard faceDown side={backSide} size={isMobile ? 'md' : 'lg'} />
+                          </div>
+                          <motion.div
+                            key={`draw-flip-${backSide}-${view.drawPileCount}`}
+                            initial={{ rotateY: 90, opacity: 0.7 }}
+                            animate={{ rotateY: 0, opacity: 1 }}
+                            transition={{ duration: 0.34, ease: 'easeOut' }}
+                            className="relative"
+                          >
+                            <UnoCard
+                              face={view.drawPileTopBackFace}
+                              side={backSide}
+                              size={isMobile ? 'md' : 'lg'}
+                            />
+                            <span
+                              className={`pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border px-1.5 py-0.5 font-display text-[9px] font-bold shadow ${
+                                backSide === 'dark'
+                                  ? 'border-cyan-300/80 bg-[#120521] text-cyan-200'
+                                  : 'border-amber-200/90 bg-white text-slate-900'
+                              }`}
+                            >
+                              {backSide === 'dark' ? 'Mặt tối' : 'Mặt sáng'}
+                            </span>
+                            <span
+                              className={`absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded bg-black/85 px-2 py-0.5 font-bold tabular-nums shadow ${
+                                view.rules.infiniteDrawPile
+                                  ? 'text-xs sm:text-sm text-cyan-300'
+                                  : 'text-[10px] sm:text-[11px] text-white'
+                              }`}
+                            >
+                              {view.rules.infiniteDrawPile ? '∞' : view.drawPileCount}
+                            </span>
+                          </motion.div>
+                        </>
+                      );
+                    })()
+                  ) : (
+                    <>
+                      <div className="absolute -bottom-1.5 -right-1.5 opacity-80">
+                        <UnoCard faceDown side={view.side} size={isMobile ? 'md' : 'lg'} />
+                      </div>
+                      <div className="absolute -bottom-0.5 -right-0.5 opacity-90">
+                        <UnoCard faceDown side={view.side} size={isMobile ? 'md' : 'lg'} />
+                      </div>
+                      <div className="relative">
+                        <UnoCard faceDown side={view.side} size={isMobile ? 'md' : 'lg'} />
+                        <span
+                          className={`absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded bg-black/80 px-2 py-0.5 font-bold tabular-nums shadow ${
+                            view.rules.infiniteDrawPile
+                              ? 'text-xs sm:text-sm text-cyan-300'
+                              : 'text-[10px] sm:text-[11px] text-white'
+                          }`}
+                        >
+                          {view.rules.infiniteDrawPile ? '∞' : view.drawPileCount}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </button>
 
                 {/* Discard Pile */}
@@ -517,6 +575,17 @@ export const GameTable: React.FC<GameTableProps> = ({
                     >
                       <UnoCard card={view.topDiscard} side={view.side} size={isMobile ? 'md' : 'lg'} />
                     </motion.div>
+                  )}
+                  {view.rules.preset === 'flip' && (
+                    <span
+                      className={`pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border px-1.5 py-0.5 font-display text-[9px] font-bold shadow ${
+                        isDark
+                          ? 'border-cyan-300/80 bg-[#120521] text-cyan-200'
+                          : 'border-amber-200/90 bg-white text-slate-900'
+                      }`}
+                    >
+                      {isDark ? 'Mặt tối' : 'Mặt sáng'}
+                    </span>
                   )}
                   {view.topDiscard && getActiveFace(view.topDiscard, view.side).color === 'wild' && (
                     <div className="pointer-events-none absolute -bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-full border border-white/60 bg-black/85 px-2.5 py-0.5 text-[10px] font-bold text-white shadow-lg whitespace-nowrap">

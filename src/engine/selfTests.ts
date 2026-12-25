@@ -616,7 +616,40 @@ export function runAllSelfTests(): SuiteSummary {
         const json = JSON.stringify(view.players);
         assert(!json.includes('"hand"'), 'Tuyệt đối không được gửi trường hand của đối thủ');
         assert(view.players.every((p) => typeof p.cardCount === 'number'), 'Mọi người chơi phải chỉ có cardCount');
-        return 'Ẩn tuyệt đối bài đối thủ, chỉ xuất cardCount';
+        assert(view.players.every((p) => p.visibleBackFaces === undefined), 'Chế độ thường không được gửi mặt sau bài');
+        assert(view.drawPileTopBackFace === undefined, 'Chế độ thường không được gửi mặt sau nọc');
+
+        // UNO Flip double-sided visibility: expose ONLY the opposite side (never the opponent's active side or viewer's own back)
+        const sFlip = makeBaseState(getPresetRules('flip'), 4);
+        const flipLightView = sanitizeStateForPlayer(sFlip, 'p0');
+        const p0View = flipLightView.players.find((p) => p.id === 'p0');
+        const p1View = flipLightView.players.find((p) => p.id === 'p1');
+        assert(p0View?.visibleBackFaces === undefined, 'Chủ view không được thấy mặt sau bài trên tay chính mình');
+        assert(Array.isArray(p1View?.visibleBackFaces) && p1View.visibleBackFaces.length === sFlip.players[1].hand.length, 'Đối thủ UNO Flip phải hiện đúng số mặt sau');
+        assert(
+          JSON.stringify(p1View?.visibleBackFaces) === JSON.stringify(sFlip.players[1].hand.map((c) => c.dark)),
+          'Khi đang ở Mặt sáng, chỉ được gửi Mặt tối của đối thủ'
+        );
+        const topDraw = sFlip.drawPile[sFlip.drawPile.length - 1];
+        assert(
+          JSON.stringify(flipLightView.drawPileTopBackFace) === JSON.stringify(topDraw.dark),
+          'Đỉnh nọc UNO Flip phải lộ Mặt tối khi bàn đang chơi Mặt sáng'
+        );
+
+        // After flipping to Dark side, visibleBackFaces switches strictly to Light faces
+        sFlip.side = 'dark';
+        const flipDarkView = sanitizeStateForPlayer(sFlip, 'p0');
+        const p1DarkView = flipDarkView.players.find((p) => p.id === 'p1');
+        assert(
+          JSON.stringify(p1DarkView?.visibleBackFaces) === JSON.stringify(sFlip.players[1].hand.map((c) => c.light)),
+          'Khi đang ở Mặt tối, chỉ được gửi Mặt sáng của đối thủ'
+        );
+        assert(
+          JSON.stringify(flipDarkView.drawPileTopBackFace) === JSON.stringify(topDraw.light),
+          'Đỉnh nọc UNO Flip phải lộ Mặt sáng khi bàn đang chơi Mặt tối'
+        );
+        assert(!JSON.stringify(flipDarkView.players).includes('"hand"'), 'UNO Flip cũng không được rò rỉ mảng hand');
+        return 'Chặn leak hand · UNO Flip lộ đúng mặt đối diện (Sáng↔Tối)';
       },
     },
     {

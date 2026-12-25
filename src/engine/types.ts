@@ -119,6 +119,7 @@ export interface SanitizedPlayer {
   unoVulnerable: boolean;
   isEliminated: boolean;
   isLinked: boolean;
+  visibleBackFaces?: CardFace[]; // UNO Flip only: opposite-side faces facing opponents (never active side)
   lastEmote?: { emoji: string; ts: number };
 }
 
@@ -219,6 +220,7 @@ export interface SanitizedGameView {
   myHand: Card[];
   myId: string;
   drawPileCount: number;
+  drawPileTopBackFace?: CardFace | null; // UNO Flip only: opposite-side face visible on top of draw pile
   topDiscard: Card | null;
   discardCount: number;
   currentPlayerIndex: number;

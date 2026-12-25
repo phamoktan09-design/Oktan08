@@ -1,7 +1,8 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Link2 } from 'lucide-react';
-import { CardSide, SanitizedPlayer } from '../engine/types';
+import { CardFace, CardSide, SanitizedPlayer } from '../engine/types';
+import { MiniFlipCardFace } from './UnoCard';
 
 export type CharacterExpression = 'normal' | 'confident' | 'thinking' | 'panicked' | 'angry' | 'dizzy';
 
@@ -281,18 +282,24 @@ export const CharacterFigureSVG: React.FC<{
 const CardFanBack: React.FC<{
   count: number;
   side: CardSide;
+  oppositeFaces?: CardFace[];
+  isFlip?: boolean;
   skin: string;
   isBot: boolean;
   isActive: boolean;
   compact: boolean;
-}> = ({ count, side, skin, isBot, isActive, compact }) => {
+}> = ({ count, side, oppositeFaces, isFlip = false, skin, isBot, isActive, compact }) => {
   const isDark = side === 'dark';
-  const visibleCards = Math.min(12, Math.max(0, count));
-  const isThickStack = count >= 13;
-  const fanWidth = compact ? 68 : 98;
-  const cardW = compact ? 19 : 25;
-  const cardH = compact ? 27 : 35;
-  const maxSpread = visibleCards <= 1 ? 0 : Math.min(48, visibleCards * (compact ? 6.5 : 8));
+  const showDoubleSided = Boolean(isFlip && oppositeFaces && oppositeFaces.length > 0);
+  const oppositeSide: CardSide = isDark ? 'light' : 'dark';
+  const maxVisible = showDoubleSided ? (compact ? 9 : 11) : 12;
+  const visibleCards = Math.min(maxVisible, Math.max(0, count));
+  const isThickStack = count > maxVisible || (!showDoubleSided && count >= 13);
+
+  const fanWidth = showDoubleSided ? (compact ? 102 : 158) : compact ? 68 : 98;
+  const cardW = showDoubleSided ? (compact ? 29 : 41) : compact ? 19 : 25;
+  const cardH = showDoubleSided ? (compact ? 41 : 57) : compact ? 27 : 35;
+  const maxSpread = visibleCards <= 1 ? 0 : Math.min(showDoubleSided ? 42 : 48, visibleCards * (compact ? 6.5 : 8));
   const handFill = isBot ? '#CBD5E1' : skin;
 
   if (count === 0) {
@@ -306,6 +313,11 @@ const CardFanBack: React.FC<{
     );
   }
 
+  // In UNO Flip, fan the latest/end cards so newly drawn/played cards visibly update while keeping order stable
+  const displayedFaces = showDoubleSided
+    ? oppositeFaces!.slice(Math.max(0, oppositeFaces!.length - visibleCards))
+    : [];
+
   return (
     <motion.div
       className="relative flex items-end justify-center"
@@ -313,54 +325,96 @@ const CardFanBack: React.FC<{
       animate={isActive ? { y: [0, -3, 0] } : { y: [0, -1, 0] }}
       transition={{ repeat: Infinity, duration: isActive ? 1.5 : 3.2, ease: 'easeInOut' }}
     >
-      {/* Curved fanned card backs */}
-      {Array.from({ length: visibleCards }).map((_, idx) => {
-        const t = visibleCards <= 1 ? 0 : idx / (visibleCards - 1) - 0.5;
-        const rot = t * maxSpread;
-        const shiftX = t * (visibleCards <= 3 ? cardW * 0.85 : compact ? 36 : 50);
-        const shiftY = Math.abs(t) * (compact ? 5 : 8);
+      {/* Curved fanned cards: real opposite faces in UNO Flip, classic backs otherwise */}
+      <motion.div
+        key={showDoubleSided ? `flip-${oppositeSide}` : `std-${side}`}
+        initial={showDoubleSided ? { rotateY: 90, opacity: 0.7 } : false}
+        animate={{ rotateY: 0, opacity: 1 }}
+        transition={{ duration: 0.36, ease: 'easeOut' }}
+        className="relative flex h-full w-full items-end justify-center"
+      >
+        {Array.from({ length: visibleCards }).map((_, idx) => {
+          const t = visibleCards <= 1 ? 0 : idx / (visibleCards - 1) - 0.5;
+          const rot = t * maxSpread;
+          const shiftSpan = showDoubleSided
+            ? visibleCards <= 3
+              ? cardW * 1.15 * (visibleCards - 1)
+              : compact
+              ? 68
+              : 108
+            : visibleCards <= 3
+            ? cardW * 0.85
+            : compact
+            ? 36
+            : 50;
+          const shiftX = t * shiftSpan;
+          const shiftY = Math.abs(t) * (compact ? 6 : 9);
 
-        return (
-          <div
-            key={idx}
-            className="absolute bottom-0 rounded-[4px] border shadow-md"
-            style={{
-              width: cardW,
-              height: cardH,
-              borderColor: isDark ? '#00E5FF' : '#FFFFFF',
-              borderWidth: compact ? 1.4 : 1.7,
-              background: isDark
-                ? 'linear-gradient(145deg, #2B1055 0%, #0D0521 100%)'
-                : 'linear-gradient(145deg, #212128 0%, #0D0D11 100%)',
-              transform: `translateX(${shiftX}px) translateY(${shiftY}px) rotate(${rot}deg)`,
-              transformOrigin: '50% 100%',
-              zIndex: idx,
-              boxShadow: isThickStack && idx === 0 ? '3px 3px 0 #111, 5px 5px 0 #444' : undefined,
-            }}
-          >
-            <div
-              className="absolute inset-[2px] rounded-[3px] flex items-center justify-center"
-              style={{
-                background: isDark
-                  ? 'radial-gradient(ellipse at center, #FF2E93 0%, #6A1B9A 70%)'
-                  : 'radial-gradient(ellipse at center, #FF5252 0%, #D32F2F 75%)',
-              }}
-            >
-              <span
-                className="font-display font-bold leading-none -rotate-24"
+          if (showDoubleSided) {
+            const backFace = displayedFaces[idx];
+            return (
+              <div
+                key={`f-${idx}`}
+                className="absolute bottom-0 transition-transform duration-200 hover:-translate-y-2 hover:z-40"
                 style={{
-                  fontSize: compact ? 6 : 7.5,
-                  color: isDark ? '#00E5FF' : '#FFD54F',
+                  transform: `translateX(${shiftX}px) translateY(${shiftY}px) rotate(${rot}deg)`,
+                  transformOrigin: '50% 100%',
+                  zIndex: idx,
                 }}
               >
-                {isDark ? 'F' : 'U'}
-              </span>
-            </div>
-          </div>
-        );
-      })}
+                <MiniFlipCardFace
+                  face={backFace}
+                  side={oppositeSide}
+                  width={cardW}
+                  height={cardH}
+                  compact={compact}
+                />
+              </div>
+            );
+          }
 
-      {/* Thick 3D stack badge when holding 13+ cards */}
+          return (
+            <div
+              key={idx}
+              className="absolute bottom-0 rounded-[4px] border shadow-md"
+              style={{
+                width: cardW,
+                height: cardH,
+                borderColor: isDark ? '#00E5FF' : '#FFFFFF',
+                borderWidth: compact ? 1.4 : 1.7,
+                background: isDark
+                  ? 'linear-gradient(145deg, #2B1055 0%, #0D0521 100%)'
+                  : 'linear-gradient(145deg, #212128 0%, #0D0D11 100%)',
+                transform: `translateX(${shiftX}px) translateY(${shiftY}px) rotate(${rot}deg)`,
+                transformOrigin: '50% 100%',
+                zIndex: idx,
+                boxShadow: isThickStack && idx === 0 ? '3px 3px 0 #111, 5px 5px 0 #444' : undefined,
+              }}
+            >
+              <div
+                className="absolute inset-[2px] rounded-[3px] flex items-center justify-center"
+                style={{
+                  background: isDark
+                    ? 'radial-gradient(ellipse at center, #FF2E93 0%, #6A1B9A 70%)'
+                    : 'radial-gradient(ellipse at center, #FF5252 0%, #D32F2F 75%)',
+                }}
+              >
+                <span
+                  className="font-display font-bold leading-none -rotate-24"
+                  style={{
+                    fontSize: compact ? 6 : 7.5,
+                    color: isDark ? '#00E5FF' : '#FFD54F',
+                  }}
+                >
+                  {isDark ? 'F' : 'U'}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </motion.div>
+
+      {/* Thick stack badge when holding more cards than shown */}
       {isThickStack && (
         <div
           className="absolute -right-2 -top-1 z-30 rounded-full border border-white/80 bg-red-600 px-1.5 py-0.5 font-display text-[10px] font-bold text-white shadow-lg tabular-nums"
@@ -377,8 +431,26 @@ const CardFanBack: React.FC<{
         height={compact ? 16 : 22}
         aria-hidden="true"
       >
-        <ellipse cx="18" cy="20" rx="10" ry="7.5" fill={handFill} stroke="#111" strokeWidth="2" transform="rotate(-14 18 20)" />
-        <ellipse cx="82" cy="20" rx="10" ry="7.5" fill={handFill} stroke="#111" strokeWidth="2" transform="rotate(14 82 20)" />
+        <ellipse
+          cx={showDoubleSided ? 12 : 18}
+          cy="20"
+          rx={showDoubleSided ? 8.5 : 10}
+          ry="7.2"
+          fill={handFill}
+          stroke="#111"
+          strokeWidth="2"
+          transform={`rotate(-14 ${showDoubleSided ? 12 : 18} 20)`}
+        />
+        <ellipse
+          cx={showDoubleSided ? 88 : 82}
+          cy="20"
+          rx={showDoubleSided ? 8.5 : 10}
+          ry="7.2"
+          fill={handFill}
+          stroke="#111"
+          strokeWidth="2"
+          transform={`rotate(14 ${showDoubleSided ? 88 : 82} 20)`}
+        />
       </svg>
     </motion.div>
   );
@@ -387,6 +459,7 @@ const CardFanBack: React.FC<{
 export interface SeatedCharacterProps {
   player: SanitizedPlayer;
   side: CardSide;
+  isFlip?: boolean;
   isActive: boolean;
   expression: CharacterExpression;
   speechBubble?: string | null;
@@ -400,6 +473,7 @@ export interface SeatedCharacterProps {
 export const SeatedCharacter: React.FC<SeatedCharacterProps> = ({
   player,
   side,
+  isFlip = false,
   isActive,
   expression,
   speechBubble,
@@ -507,10 +581,12 @@ export const SeatedCharacter: React.FC<SeatedCharacterProps> = ({
         </div>
 
         {/* Real Curved Card Fan in hands */}
-        <div className={compact ? '-mt-4' : '-mt-5'}>
+        <div className={compact ? '-mt-4' : isFlip ? '-mt-4' : '-mt-5'}>
           <CardFanBack
             count={player.cardCount}
             side={side}
+            isFlip={isFlip}
+            oppositeFaces={player.visibleBackFaces}
             skin={look.skin}
             isBot={player.isBot}
             isActive={isActive}

@@ -12,7 +12,7 @@ const SIZE_MAP: Record<CardSize, { w: number; h: number; corner: number; main: n
   xl: { w: 128, h: 180, corner: 19, main: 50, radius: 'rounded-2xl', border: 4 },
 };
 
-const COLOR_GRADIENT: Record<Exclude<CardColor, 'wild'>, string> = {
+export const COLOR_GRADIENT: Record<Exclude<CardColor, 'wild'>, string> = {
   red: 'linear-gradient(155deg, #F44336 0%, #E53935 55%, #B71C1C 100%)',
   yellow: 'linear-gradient(155deg, #FFD54F 0%, #FBC02D 58%, #E69A00 100%)',
   green: 'linear-gradient(155deg, #43B85A 0%, #2E9E45 58%, #1B6E2D 100%)',
@@ -23,7 +23,7 @@ const COLOR_GRADIENT: Record<Exclude<CardColor, 'wild'>, string> = {
   purple: 'linear-gradient(155deg, #BA68C8 0%, #9C27B0 55%, #4A148C 100%)',
 };
 
-const COLOR_TEXT: Record<Exclude<CardColor, 'wild'>, string> = {
+export const COLOR_TEXT: Record<Exclude<CardColor, 'wild'>, string> = {
   red: '#D32F2F',
   yellow: '#C97E00',
   green: '#217A34',
@@ -665,3 +665,172 @@ export const UnoCard: React.FC<UnoCardProps> = ({
     </div>
   );
 };
+
+export interface MiniFlipCardFaceProps {
+  face: CardFace;
+  side: CardSide;
+  width: number;
+  height: number;
+  compact?: boolean;
+  style?: React.CSSProperties;
+}
+
+/** Crisp, high-contrast miniature UNO Flip card face used in opponent fans. */
+export const MiniFlipCardFace: React.FC<MiniFlipCardFaceProps> = ({
+  face,
+  side,
+  width,
+  height,
+  compact = false,
+  style,
+}) => {
+  const isDarkSide = side === 'dark';
+  const isWild = face.color === 'wild';
+  const isMythic = face.kind === 'wild_99';
+  const cornerText = getCardCornerText(face);
+  const inkColor = isWild ? '#FFFFFF' : COLOR_TEXT[face.color as Exclude<CardColor, 'wild'>];
+  const borderColor = isMythic
+    ? '#FFD000'
+    : isDarkSide
+    ? isWild
+      ? '#00E5FF'
+      : '#29E9FF'
+    : '#FFFFFF';
+
+  const centerText =
+    face.kind === 'number'
+      ? String(face.value ?? 0)
+      : face.kind === 'wild'
+      ? 'W'
+      : face.kind === 'wild_draw_color'
+      ? '+◎'
+      : face.kind === 'skip_everyone'
+      ? '⊘×'
+      : face.kind === 'flip'
+      ? 'FLIP'
+      : cornerText;
+
+  const isLongCenter = centerText.length >= 3;
+  const cornerFont = compact ? (cornerText.length >= 3 ? 6 : 7.5) : cornerText.length >= 3 ? 7 : 8.5;
+  const centerFont = compact
+    ? isLongCenter
+      ? 8.5
+      : centerText.length === 2
+      ? 11
+      : 14
+    : isLongCenter
+    ? 10.5
+    : centerText.length === 2
+    ? 14
+    : 18;
+
+  return (
+    <div
+      title={getCardLabelVi(face)}
+      aria-label={getCardLabelVi(face)}
+      className={`relative overflow-hidden rounded-[6px] select-none ${
+        isMythic ? 'uno-mythic-bg' : isWild ? (isDarkSide ? 'uno-wild-dark-bg' : 'uno-wild-bg') : ''
+      }`}
+      style={{
+        width,
+        height,
+        border: `${compact ? 1.5 : 2}px solid ${borderColor}`,
+        background: isMythic || isWild ? undefined : COLOR_GRADIENT[face.color as Exclude<CardColor, 'wild'>],
+        boxShadow: isDarkSide
+          ? '0 0 8px rgba(0,229,255,0.28), 0 4px 10px rgba(0,0,0,0.58)'
+          : '0 4px 9px rgba(0,0,0,0.46)',
+        ...style,
+      }}
+    >
+      {/* Tilted center oval */}
+      <div
+        className="pointer-events-none absolute left-1/2 top-1/2 rounded-[50%]"
+        style={{
+          width: width * 0.86,
+          height: height * 0.72,
+          transform: 'translate(-50%, -50%) rotate(-22deg)',
+          background: isWild
+            ? isDarkSide
+              ? 'rgba(13, 5, 33, 0.88)'
+              : 'rgba(17, 17, 22, 0.84)'
+            : isDarkSide
+            ? '#120521'
+            : '#FFFFFF',
+        }}
+      />
+
+      {/* Top-left corner rank (kept clear when cards overlap in fan) */}
+      <span
+        className="pointer-events-none absolute left-[3px] top-[2px] z-10 font-display font-bold leading-none"
+        style={{
+          fontSize: cornerFont,
+          color: '#FFFFFF',
+          textShadow: '0 1px 2px rgba(0,0,0,0.85)',
+        }}
+      >
+        {cornerText}
+      </span>
+
+      {/* Center glyph */}
+      <div className="relative z-10 flex h-full w-full items-center justify-center pt-[2px]">
+        {face.kind === 'flip' ? (
+          <div className="flex flex-col items-center justify-center leading-none">
+            <svg viewBox="0 0 28 28" width={compact ? 14 : 18} height={compact ? 14 : 18} fill="none">
+              <path d="M6 12 C6 7 10 4 16 5 C20 5.5 22 8 23 11" stroke={inkColor} strokeWidth="3.2" strokeLinecap="round" />
+              <path d="M23 6 L23 11 L18 11" stroke={inkColor} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M22 16 C22 21 18 24 12 23 C8 22.5 6 20 5 17" stroke={inkColor} strokeWidth="3.2" strokeLinecap="round" />
+              <path d="M5 22 L5 17 L10 17" stroke={inkColor} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </div>
+        ) : face.kind === 'wild' ? (
+          <svg viewBox="0 0 28 28" width={compact ? 16 : 21} height={compact ? 16 : 21}>
+            <circle cx="14" cy="14" r="11" fill="#111" stroke="#fff" strokeWidth="1.6" />
+            <path d="M14 14 L14 3 A11 11 0 0 1 25 14 Z" fill={isDarkSide ? '#FF2E93' : '#E53935'} />
+            <path d="M14 14 L25 14 A11 11 0 0 1 14 25 Z" fill={isDarkSide ? '#00E5FF' : '#1E88E5'} />
+            <path d="M14 14 L14 25 A11 11 0 0 1 3 14 Z" fill={isDarkSide ? '#9C27B0' : '#2E9E45'} />
+            <path d="M14 14 L3 14 A11 11 0 0 1 14 3 Z" fill={isDarkSide ? '#FF6D00' : '#FBC02D'} />
+          </svg>
+        ) : face.kind === 'wild_draw_color' ? (
+          <div className="flex flex-col items-center justify-center leading-none">
+            <svg viewBox="0 0 28 28" width={compact ? 13 : 17} height={compact ? 13 : 17}>
+              <circle cx="14" cy="14" r="11" fill="#111" stroke="#fff" strokeWidth="1.5" />
+              <path d="M14 14 L14 3 A11 11 0 0 1 25 14 Z" fill="#FF2E93" />
+              <path d="M14 14 L25 14 A11 11 0 0 1 14 25 Z" fill="#00E5FF" />
+              <path d="M14 14 L14 25 A11 11 0 0 1 3 14 Z" fill="#9C27B0" />
+              <path d="M14 14 L3 14 A11 11 0 0 1 14 3 Z" fill="#FF6D00" />
+              <circle cx="14" cy="14" r="3.6" fill="#fff" />
+            </svg>
+          </div>
+        ) : (
+          <span
+            className="font-display font-bold leading-none tracking-tight"
+            style={{
+              fontSize: centerFont,
+              color: inkColor,
+              textShadow: isDarkSide
+                ? `0 0 6px ${inkColor}99, 0 1px 0 rgba(0,0,0,0.85)`
+                : isWild
+                ? '0 1px 2px rgba(0,0,0,0.85)'
+                : '0.8px 1.2px 0 rgba(0,0,0,0.16)',
+            }}
+          >
+            {centerText}
+          </span>
+        )}
+      </div>
+
+      {/* Subtle corner colorblind shape on bottom-right for Flip readability */}
+      {!isWild && (
+        <svg
+          viewBox="0 0 12 12"
+          width={compact ? 6 : 7.5}
+          height={compact ? 6 : 7.5}
+          className="pointer-events-none absolute bottom-[2px] right-[3px] z-10 text-white opacity-85 drop-shadow"
+        >
+          {COLOR_SHAPE[face.color as Exclude<CardColor, 'wild'>]}
+        </svg>
+      )}
+    </div>
+  );
+};
+
