@@ -8,6 +8,8 @@ import {
   Copy,
   Download,
   FlaskConical,
+  Globe,
+  LogOut,
   Minus,
   Play,
   Plus,
@@ -33,38 +35,51 @@ import {
   UnoRule,
 } from '../engine/types';
 import {
-  clearCustomTurnConfig,
-  ConnectionRoute,
+  buildInviteLink,
   ConnectionStatus,
-  loadCustomTurnConfig,
-  saveCustomTurnConfig,
-} from '../net/peerManager';
+  DirectoryRoomEntry,
+} from '../net/mqttManager';
 import { PlayerAvatar } from './Avatars';
 import { CharacterFigureSVG } from './SeatedCharacter';
 import { UnoCard } from './UnoCard';
 
 const PRESET_ORDER: PresetId[] = ['classic', 'no_mercy', 'flip', 'all_wild', 'chaos_99'];
 
+export interface RoomNoticeItem {
+  id: number;
+  text: string;
+  tone?: 'info' | 'warn' | 'danger' | 'success';
+}
+
 interface LobbyScreenProps {
   playerName: string;
   avatarId: number;
   rules: RulesConfig;
   roomCode: string;
+  roomName: string;
+  isPublic: boolean;
+  brokerIdx: number;
+  brokerName: string;
   joinCodeInput: string;
   isHost: boolean;
   inRoom: boolean;
   players: SanitizedPlayer[];
+  openRooms: DirectoryRoomEntry[];
+  roomNotices: RoomNoticeItem[];
   connectionStatus: ConnectionStatus;
   connectionDetail: string;
-  connectionRoute: ConnectionRoute;
   pingMs: number | null;
   onNameChange: (name: string) => void;
   onAvatarChange: (id: number) => void;
+  onRoomNameChange: (name: string) => void;
+  onIsPublicChange: (val: boolean) => void;
   onSelectPreset: (preset: PresetId) => void;
   onUpdateRules: (updater: (prev: RulesConfig) => RulesConfig) => void;
   onJoinCodeChange: (code: string) => void;
   onCreateRoom: () => void;
   onJoinRoom: () => void;
+  onJoinDirectoryRoom: (code: string, brokerIdx: number) => void;
+  onRefreshDirectory: () => void;
   onLeaveRoom: () => void;
   onQuickPlayBots: () => void;
   onStartRoomGame: () => void;
@@ -81,21 +96,30 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   avatarId,
   rules,
   roomCode,
+  roomName,
+  isPublic,
+  brokerIdx,
+  brokerName,
   joinCodeInput,
   isHost,
   inRoom,
   players,
+  openRooms,
+  roomNotices,
   connectionStatus,
   connectionDetail,
-  connectionRoute,
   pingMs,
   onNameChange,
   onAvatarChange,
+  onRoomNameChange,
+  onIsPublicChange,
   onSelectPreset,
   onUpdateRules,
   onJoinCodeChange,
   onCreateRoom,
   onJoinRoom,
+  onJoinDirectoryRoom,
+  onRefreshDirectory,
   onLeaveRoom,
   onQuickPlayBots,
   onStartRoomGame,
@@ -107,35 +131,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onTestAudio,
 }) => {
   const [showAdvancedRules, setShowAdvancedRules] = useState(false);
-  const [showTurnSettings, setShowTurnSettings] = useState(false);
-  const [turnUrl, setTurnUrl] = useState(() => loadCustomTurnConfig().url);
-  const [turnUser, setTurnUser] = useState(() => loadCustomTurnConfig().username);
-  const [turnCred, setTurnCred] = useState(() => loadCustomTurnConfig().credential);
-  const [turnSavedNote, setTurnSavedNote] = useState<string>('');
   const [copiedType, setCopiedType] = useState<'none' | 'code' | 'link'>('none');
-
-  const hasSavedCustomTurn = Boolean(turnUrl.trim() && loadCustomTurnConfig().url === turnUrl.trim());
-
-  const handleSaveTurn = () => {
-    saveCustomTurnConfig({ url: turnUrl, username: turnUser, credential: turnCred });
-    setTurnSavedNote(turnUrl.trim() ? 'Đã lưu TURN riêng trên trình duyệt.' : 'Đang dùng danh sách STUN/TURN mặc định.');
-    window.setTimeout(() => setTurnSavedNote(''), 2500);
-  };
-
-  const handleResetTurn = () => {
-    clearCustomTurnConfig();
-    setTurnUrl('');
-    setTurnUser('');
-    setTurnCred('');
-    setTurnSavedNote('Đã xóa TURN riêng — dùng danh sách mặc định.');
-    window.setTimeout(() => setTurnSavedNote(''), 2500);
-  };
+  const [refreshSpin, setRefreshSpin] = useState(false);
 
   const deckCount = buildDeckForRules(rules).length;
-  const inviteLink =
-    roomCode && typeof window !== 'undefined'
-      ? `${window.location.origin}${window.location.pathname}?room=${roomCode}`
-      : '';
+  const inviteLink = roomCode ? buildInviteLink(roomCode, brokerIdx) : '';
+
+  const handleRefreshClick = () => {
+    setRefreshSpin(true);
+    onRefreshDirectory();
+    window.setTimeout(() => setRefreshSpin(false), 650);
+  };
 
   const copyText = (text: string, kind: 'code' | 'link') => {
     if (!text) return;
@@ -147,17 +153,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   return (
     <div className="arena-felt-light relative flex h-dvh w-full flex-col overflow-y-auto thin-scroll text-white">
       {/* Subtle top utility bar */}
-      <header className="relative z-10 flex w-full items-center justify-between px-4 py-3 sm:px-8">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#E53935] to-[#FFD000] font-display text-sm font-bold text-slate-950 shadow-lg">
+      <header className="relative z-10 flex w-full items-center justify-between gap-2 px-3 py-3 sm:px-8">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#E53935] to-[#FFD000] font-display text-sm font-bold text-slate-950 shadow-lg">
             99
           </div>
-          <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap">
+          <span className="font-display text-base sm:text-lg font-bold tracking-tight text-white truncate">
             UNO Arena Pro
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={onTestAudio}
@@ -199,7 +205,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
       {/* Main Split Lobby */}
       <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 pb-8 pt-1 lg:grid lg:grid-cols-12 lg:items-start lg:gap-8 sm:px-8">
-        {/* LEFT COLUMN: Centerpiece Showcase + Profile + Quick Start + P2P */}
+        {/* LEFT COLUMN: Centerpiece Showcase + Profile + Quick Start + Online */}
         <section className="flex flex-col gap-4 lg:col-span-5">
           {/* Fanned Card Hero Showcase */}
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/12 bg-black/30 p-4 sm:p-5">
@@ -208,7 +214,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 Bàn đấu UNO <span className="text-amber-300">đa biến thể</span>
               </h1>
               <p className="mt-1.5 text-xs sm:text-sm text-white/75 leading-relaxed">
-                5 chế độ chuẩn luật, lá Mythic +99, phản đòn NO U và chơi cùng bạn bè qua mã QR P2P không cần server.
+                5 chế độ chuẩn luật, lá Mythic +99, phản đòn NO U và chơi Online cùng bạn bè qua sảnh phòng mở &amp; mã QR.
               </p>
             </div>
             <div className="hidden sm:flex relative h-28 w-28 shrink-0 items-center justify-center">
@@ -284,57 +290,89 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <button
                   type="button"
                   onClick={onLeaveRoom}
-                  className="rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-bold text-white hover:bg-white/20 whitespace-nowrap"
+                  data-testid="lobby-leave-btn"
+                  className="flex items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/15 px-3.5 py-2.5 text-xs font-bold text-rose-100 hover:bg-rose-500/25 whitespace-nowrap"
                 >
-                  Rời phòng
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Rời phòng</span>
                 </button>
               </div>
             )}
           </div>
 
-          {/* P2P LAN / Online Multiplayer Panel */}
+          {/* Online Multiplayer Panel (MQTT over WebSockets) */}
           <div className="rounded-2xl border border-white/12 bg-black/35 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-display text-base font-bold text-white">
-                <Wifi className="h-4 w-4 text-emerald-400" />
-                <span>Chơi cùng bạn bè (P2P LAN / Online)</span>
+              <div className="flex items-center gap-2 font-display text-base font-bold text-white min-w-0">
+                <Wifi className="h-4 w-4 shrink-0 text-emerald-400" />
+                <span className="truncate">Chơi cùng bạn bè (Online)</span>
               </div>
               {connectionStatus === 'connected' && (
                 <span
                   data-testid="lobby-net-badge"
-                  className="text-[11px] font-semibold text-emerald-300 tabular-nums whitespace-nowrap"
+                  className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300 tabular-nums whitespace-nowrap shrink-0"
                 >
-                  {connectionRoute === 'relay'
-                    ? pingMs !== null
-                      ? `TURN 4G · ${pingMs} ms`
-                      : 'TURN 4G'
-                    : connectionRoute === 'p2p'
-                    ? pingMs !== null
-                      ? `P2P · ${pingMs} ms`
-                      : 'P2P'
-                    : pingMs !== null
-                    ? `${pingMs} ms`
-                    : 'Online'}
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
+                  <span>
+                    {pingMs !== null ? `Online · ${pingMs} ms` : `Online · ${brokerName || 'MQTT'}`}
+                  </span>
                 </span>
               )}
-              {connectionStatus === 'connecting' && (
-                <span className="text-[11px] font-semibold text-amber-300 whitespace-nowrap">
-                  {connectionDetail || 'Đang kết nối...'}
+              {(connectionStatus === 'connecting' || connectionStatus === 'reconnecting') && (
+                <span
+                  data-testid="lobby-net-badge"
+                  className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0"
+                >
+                  <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" aria-hidden="true" />
+                  <span>
+                    {connectionStatus === 'reconnecting' ? 'Đang kết nối lại...' : 'Đang kết nối...'}
+                  </span>
                 </span>
               )}
             </div>
 
             {!inRoom ? (
               <>
+                {/* Room Name + Public Directory Toggle */}
+                <div className="space-y-2 rounded-xl border border-white/10 bg-black/25 p-3">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="room-name-input" className="text-[11px] font-medium text-white/65 whitespace-nowrap">
+                      Tên phòng
+                    </label>
+                    <input
+                      id="room-name-input"
+                      type="text"
+                      maxLength={28}
+                      value={roomName}
+                      onChange={(e) => onRoomNameChange(e.target.value)}
+                      placeholder={`Phòng của ${playerName.trim() || 'Bạn'}`}
+                      className="w-full min-w-0 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs font-semibold text-white placeholder-white/35 focus:border-amber-300 focus:outline-none"
+                    />
+                  </div>
+                  <label className="flex items-center justify-between gap-2 text-[11px] cursor-pointer select-none">
+                    <span className="flex items-center gap-1.5 font-medium text-white/80">
+                      <Globe className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+                      <span>Hiện công khai trên sảnh</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={isPublic}
+                      onChange={(e) => onIsPublicChange(e.target.checked)}
+                      className="h-4 w-4 accent-emerald-400 cursor-pointer"
+                    />
+                  </label>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={onCreateRoom}
                     disabled={connectionStatus === 'connecting'}
+                    data-testid="create-online-room-btn"
                     className="flex items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-600/30 px-4 py-2.5 text-sm font-bold text-emerald-100 hover:bg-emerald-600/45 disabled:opacity-50"
                   >
                     <QrCode className="h-4 w-4" />
-                    <span>{connectionStatus === 'connecting' ? 'Đang mở...' : 'Tạo phòng P2P'}</span>
+                    <span>{connectionStatus === 'connecting' ? 'Đang mở...' : 'Tạo phòng Online'}</span>
                   </button>
 
                   <form
@@ -366,7 +404,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 {connectionStatus === 'error' && (
                   <div className="rounded-xl border border-rose-400/40 bg-rose-950/50 p-3 text-xs text-rose-100 space-y-2">
                     <p>{connectionDetail}</p>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={onCreateRoom}
@@ -392,73 +430,89 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   </div>
                 )}
 
-                <p className="text-[11px] text-white/50">
-                  Gửi link/QR cho bạn bè sau khi Publish app (khi đang ở preview nội bộ chỉ dùng test 2 tab).
-                </p>
+                {/* Open Rooms Directory */}
+                <div
+                  className="mt-1 rounded-xl border border-white/12 bg-white/[0.04] backdrop-blur-md p-3 space-y-2.5"
+                  data-testid="open-rooms-panel"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-display text-sm font-bold text-white truncate">Phòng đang mở</span>
+                      <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300 tabular-nums">
+                        {openRooms.length}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRefreshClick}
+                      className="flex items-center gap-1 rounded-lg border border-white/15 bg-black/35 px-2 py-1 text-[11px] font-semibold text-white/85 hover:bg-white/10 whitespace-nowrap"
+                      aria-label="Làm mới danh sách phòng"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${refreshSpin ? 'animate-spin' : ''}`} />
+                      <span>Làm mới</span>
+                    </button>
+                  </div>
 
-                {/* Collapsible 4G TURN override settings (stored locally in localStorage only) */}
-                <div className="border-t border-white/10 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowTurnSettings((v) => !v)}
-                    aria-expanded={showTurnSettings}
-                    className="flex w-full items-center justify-between text-left text-[11px] font-semibold text-white/75 hover:text-amber-200"
-                  >
-                    <span>
-                      Cài đặt mạng 4G (TURN tùy chọn)
-                      {hasSavedCustomTurn ? ' · Đang dùng riêng' : ''}
-                    </span>
-                    <span className="text-amber-300">{showTurnSettings ? 'Thu gọn' : 'Mở'}</span>
-                  </button>
+                  {openRooms.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-white/15 bg-black/20 px-3 py-4 text-center text-[11px] text-white/60 leading-relaxed">
+                      Chưa có phòng công khai nào đang mở. Tạo phòng mới hoặc nhập mã 4 ký tự để vào chơi cùng bạn bè!
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-56 overflow-y-auto thin-scroll pr-0.5">
+                      {openRooms.map((room) => {
+                        const isFull = room.playerCount >= room.maxPlayers;
+                        const isPlaying = room.status === 'playing';
+                        const canJoin = !isFull && !isPlaying && connectionStatus !== 'connecting';
+                        return (
+                          <div
+                            key={room.roomCode}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-white/12 bg-black/35 p-2.5 transition-colors hover:border-amber-300/35"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <PlayerAvatar avatarId={room.hostAvatar} name={room.hostName} size={32} />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="truncate text-xs font-bold text-white">{room.roomName}</span>
+                                  <span className="shrink-0 rounded bg-white/10 px-1 py-0.5 font-display text-[10px] font-bold tracking-wider text-amber-300">
+                                    {room.roomCode}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-white/65">
+                                  <span className="truncate max-w-[90px]">{room.hostName}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="truncate max-w-[100px]">{room.modeLabel}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="tabular-nums font-semibold text-white/85">
+                                    {room.playerCount}/{room.maxPlayers}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
 
-                  {showTurnSettings && (
-                    <div className="mt-2 space-y-2 rounded-xl border border-white/10 bg-black/40 p-2.5 text-[11px]">
-                      <p className="text-white/55 leading-snug">
-                        Để trống sẽ tự dùng danh sách STUN/TURN mặc định. Chỉ lưu trên trình duyệt này (localStorage).
-                      </p>
-                      <input
-                        type="text"
-                        value={turnUrl}
-                        onChange={(e) => setTurnUrl(e.target.value)}
-                        placeholder="URL TURN (vd: turn:server:443?transport=tcp)"
-                        aria-label="URL TURN"
-                        className="w-full rounded-lg border border-white/15 bg-black/55 px-2.5 py-1.5 text-white placeholder-white/35 focus:border-amber-300 focus:outline-none"
-                      />
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <input
-                          type="text"
-                          value={turnUser}
-                          onChange={(e) => setTurnUser(e.target.value)}
-                          placeholder="username"
-                          aria-label="TURN username"
-                          className="w-full rounded-lg border border-white/15 bg-black/55 px-2.5 py-1.5 text-white placeholder-white/35 focus:border-amber-300 focus:outline-none"
-                        />
-                        <input
-                          type="password"
-                          value={turnCred}
-                          onChange={(e) => setTurnCred(e.target.value)}
-                          placeholder="credential"
-                          aria-label="TURN credential"
-                          className="w-full rounded-lg border border-white/15 bg-black/55 px-2.5 py-1.5 text-white placeholder-white/35 focus:border-amber-300 focus:outline-none"
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={handleSaveTurn}
-                          className="rounded-lg bg-emerald-500/85 px-2.5 py-1 font-bold text-slate-950 hover:bg-emerald-400"
-                        >
-                          Lưu
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleResetTurn}
-                          className="rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 font-semibold text-white/85 hover:bg-white/20"
-                        >
-                          Xóa / Mặc định
-                        </button>
-                        {turnSavedNote && <span className="text-emerald-300">{turnSavedNote}</span>}
-                      </div>
+                            <div className="flex flex-col items-end gap-1 shrink-0">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-bold whitespace-nowrap ${
+                                  isPlaying
+                                    ? 'bg-amber-400/20 text-amber-300'
+                                    : isFull
+                                    ? 'bg-white/10 text-white/55'
+                                    : 'bg-emerald-500/20 text-emerald-300'
+                                }`}
+                              >
+                                {isPlaying ? 'Đang chơi' : isFull ? 'Đầy' : 'Đang chờ'}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={!canJoin}
+                                onClick={() => onJoinDirectoryRoom(room.roomCode, room.brokerIdx)}
+                                className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:bg-white/10 disabled:text-white/40 disabled:cursor-not-allowed whitespace-nowrap"
+                              >
+                                {isPlaying ? 'Đang đấu' : isFull ? 'Đã đầy' : 'Tham gia'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -473,11 +527,22 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     </div>
                   )}
                   <div className="flex-1 min-w-0 space-y-1.5">
-                    <div className="text-[11px] text-white/65">Mã phòng mời bạn bè:</div>
-                    <div className="font-display text-3xl font-bold tracking-[0.2em] text-amber-300">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[11px] font-semibold text-white/85">
+                        {roomName.trim() || `Phòng ${roomCode}`}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                          isPublic ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-white/60'
+                        }`}
+                      >
+                        {isPublic ? 'Công khai' : 'Riêng tư'}
+                      </span>
+                    </div>
+                    <div className="font-display text-3xl font-bold tracking-[0.2em] text-amber-300 leading-none">
                       {roomCode}
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
                       <button
                         type="button"
                         onClick={() => copyText(roomCode, 'code')}
@@ -544,6 +609,28 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     ))}
                   </div>
                 </div>
+
+                {/* Waiting room history notices (joins / leaves / disconnects) */}
+                {roomNotices.length > 0 && (
+                  <div className="rounded-xl border border-white/10 bg-black/30 px-3 py-2 space-y-1 max-h-24 overflow-y-auto thin-scroll">
+                    {roomNotices.map((n) => (
+                      <div
+                        key={n.id}
+                        className={`text-[11px] leading-snug ${
+                          n.tone === 'danger'
+                            ? 'text-rose-300'
+                            : n.tone === 'warn'
+                            ? 'text-amber-300'
+                            : n.tone === 'success'
+                            ? 'text-emerald-300'
+                            : 'text-white/75'
+                        }`}
+                      >
+                        • {n.text}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

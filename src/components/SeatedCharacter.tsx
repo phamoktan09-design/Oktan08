@@ -492,7 +492,7 @@ export const SeatedCharacter: React.FC<SeatedCharacterProps> = ({
       data-player-id={player.id}
       onClick={onClick}
       className={`relative flex flex-col items-center select-none transition-transform duration-300 ${
-        player.isEliminated ? 'opacity-55 grayscale rotate-3' : ''
+        player.isEliminated ? 'opacity-55 grayscale rotate-3' : player.leftRoom ? 'opacity-75 saturate-50' : ''
       } ${isActive ? 'scale-105 z-20' : 'z-10'} ${isTargetable ? 'cursor-pointer hover:scale-110' : ''} ${
         isShaking ? 'shake-heavy' : ''
       }`}
@@ -609,13 +609,17 @@ export const SeatedCharacter: React.FC<SeatedCharacterProps> = ({
           <span className={`truncate font-bold text-white ${compact ? 'text-[10px]' : 'text-[11px]'}`}>
             {player.name}
           </span>
-          {(player.isHost || player.isBot) && (
+          {(player.isHost || player.isBot || player.leftRoom) && (
             <span
               className={`shrink-0 rounded px-1 text-[8px] font-display font-bold leading-tight ${
-                player.isHost ? 'bg-amber-400/90 text-slate-950' : 'bg-cyan-400/25 text-cyan-200'
+                player.leftRoom
+                  ? 'bg-rose-500/85 text-white'
+                  : player.isHost
+                  ? 'bg-amber-400/90 text-slate-950'
+                  : 'bg-cyan-400/25 text-cyan-200'
               }`}
             >
-              {player.isHost ? 'HOST' : 'BOT'}
+              {player.leftRoom ? 'Đã thoát' : player.isHost ? 'HOST' : 'BOT'}
             </span>
           )}
         </div>
@@ -624,6 +628,11 @@ export const SeatedCharacter: React.FC<SeatedCharacterProps> = ({
           <span aria-hidden="true">·</span>
           <span>{player.score}đ</span>
         </div>
+        {player.leftRoom && (
+          <div className={`font-semibold text-rose-200/90 leading-tight ${compact ? 'text-[8px]' : 'text-[9px]'}`}>
+            Bot đánh thay
+          </div>
+        )}
       </div>
     </div>
   );

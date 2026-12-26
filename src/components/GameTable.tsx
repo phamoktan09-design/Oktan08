@@ -32,7 +32,7 @@ import { UnoCard } from './UnoCard';
 interface GameTableProps {
   view: SanitizedGameView;
   pingMs: number | null;
-  connectionStatus: 'idle' | 'connecting' | 'connected' | 'error';
+  connectionStatus: 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error';
   muted: boolean;
   shakeEnabled: boolean;
   fastMode: boolean;
@@ -242,11 +242,13 @@ export const GameTable: React.FC<GameTableProps> = ({
           <button
             type="button"
             onClick={onLeaveRoom}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-black/45 text-white/90 hover:bg-black/65 transition-colors"
-            aria-label="Về sảnh chờ"
-            title="Về sảnh chờ"
+            className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-black/45 px-2.5 text-xs font-semibold text-white/90 hover:bg-black/65 transition-colors"
+            aria-label="Thoát phòng"
+            title="Thoát phòng"
+            data-testid="table-exit-btn"
           >
             <Home className="h-4 w-4" />
+            <span className="hidden sm:inline">Thoát</span>
           </button>
           <div className="flex items-center gap-1.5 text-xs sm:text-sm min-w-0">
             <span className="font-display font-bold text-white truncate">
@@ -266,16 +268,25 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <div className="hidden md:flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-[11px] font-medium text-white/80 whitespace-nowrap tabular-nums mr-1">
+          <div className="hidden md:flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap tabular-nums mr-1">
             {connectionStatus === 'connected' ? (
               <>
+                <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
                 <Wifi className="h-3.5 w-3.5 text-emerald-400" />
-                <span>P2P · {pingMs !== null ? `${pingMs} ms` : 'Host'}</span>
+                <span className="text-emerald-200">
+                  Online · {pingMs !== null ? `${pingMs} ms` : 'Host'}
+                </span>
+              </>
+            ) : connectionStatus === 'reconnecting' || connectionStatus === 'connecting' ? (
+              <>
+                <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" aria-hidden="true" />
+                <Wifi className="h-3.5 w-3.5 text-amber-300" />
+                <span className="text-amber-200">Đang kết nối lại...</span>
               </>
             ) : (
               <>
                 <WifiOff className="h-3.5 w-3.5 text-white/50" />
-                <span>Offline</span>
+                <span className="text-white/65">Offline</span>
               </>
             )}
           </div>

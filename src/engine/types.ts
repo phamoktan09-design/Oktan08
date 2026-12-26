@@ -103,6 +103,8 @@ export interface PlayerState {
   calledUno: boolean;
   unoVulnerable: boolean;
   isEliminated: boolean;
+  leftRoom?: boolean;
+  leftReason?: 'manual' | 'tab_close' | 'disconnect';
   lastEmote?: { emoji: string; ts: number };
 }
 
@@ -118,6 +120,8 @@ export interface SanitizedPlayer {
   calledUno: boolean;
   unoVulnerable: boolean;
   isEliminated: boolean;
+  leftRoom?: boolean;
+  leftReason?: 'manual' | 'tab_close' | 'disconnect';
   isLinked: boolean;
   visibleBackFaces?: CardFace[]; // UNO Flip only: opposite-side faces facing opponents (never active side)
   lastEmote?: { emoji: string; ts: number };

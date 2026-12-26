@@ -7,10 +7,12 @@ import { ChallengeShowdown, ChallengeShowdownData } from './components/Challenge
 import { CinematicBanner, CinematicFX, RouletteOverlayData } from './components/CinematicFX';
 import { ExportZipModal } from './components/ExportZipModal';
 import { GameTable } from './components/GameTable';
-import { LobbyScreen } from './components/LobbyScreen';
+import { LobbyScreen, RoomNoticeItem } from './components/LobbyScreen';
 import {
   ChallengeModal,
   ColorPickerModal,
+  HostLeftModal,
+  LeaveConfirmModal,
   PointTakenModal,
   RulesModal,
   TargetPickerModal,
@@ -39,11 +41,21 @@ import {
   GameAction,
   GameEvent,
   GameState,
+  PRESET_META,
   PresetId,
   RulesConfig,
   SanitizedGameView,
 } from './engine/types';
-import { ConnectionRoute, ConnectionStatus, generateRoomCode, PeerManager } from './net/peerManager';
+import {
+  ConnectionStatus,
+  DirectoryRoomEntry,
+  generateRoomCode,
+  LeaveReason,
+  MQTT_BROKERS,
+  MqttDirectoryWatcher,
+  MqttRoomManager,
+  SharedRoomEvent,
+} from './net/mqttManager';
 
 function getStoredPlayerId(): string {
   // Use sessionStorage so opening 2 tabs in the same browser gives each tab a UNIQUE playerId!
@@ -81,17 +93,33 @@ export default function App() {
   const [fastMode, setFastMode] = useState<boolean>(false);
   const [shakeClass, setShakeClass] = useState<string>('');
 
-  // Network & Room state
-  const peerRef = useRef<PeerManager | null>(null);
+  // Network & Room state (MQTT over WebSockets)
+  const mqttRef = useRef<MqttRoomManager | null>(null);
+  const directoryRef = useRef<MqttDirectoryWatcher | null>(null);
   const [role, setRole] = useState<'offline' | 'host' | 'client'>('offline');
   const [roomCode, setRoomCode] = useState<string>('');
+  const [roomName, setRoomName] = useState<string>('');
+  const [isPublic, setIsPublic] = useState<boolean>(true);
+  const [brokerIdx, setBrokerIdx] = useState<number>(0);
   const [joinCodeInput, setJoinCodeInput] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
     return (new URLSearchParams(window.location.search).get('room') || '').toUpperCase().slice(0, 4);
   });
+  const urlBrokerIdxRef = useRef<number | null>(
+    typeof window !== 'undefined'
+      ? (() => {
+          const bRaw = new URLSearchParams(window.location.search).get('b');
+          if (bRaw === null || bRaw === '') return null;
+          const bNum = Number(bRaw);
+          return Number.isInteger(bNum) && bNum >= 0 && bNum < MQTT_BROKERS.length ? bNum : null;
+        })()
+      : null
+  );
+  const [openRooms, setOpenRooms] = useState<DirectoryRoomEntry[]>([]);
+  const [roomNotices, setRoomNotices] = useState<RoomNoticeItem[]>([]);
+  const roomNoticeSeqRef = useRef<number>(0);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('idle');
   const [connectionDetail, setConnectionDetail] = useState<string>('');
-  const [connectionRoute, setConnectionRoute] = useState<ConnectionRoute>('unknown');
   const [pingMs, setPingMs] = useState<number | null>(null);
 
   // Authoritative host state ref + rendered sanitized view
@@ -103,6 +131,8 @@ export default function App() {
   const [showRules, setShowRules] = useState<boolean>(false);
   const [showTests, setShowTests] = useState<boolean>(false);
   const [showExportZip, setShowExportZip] = useState<boolean>(false);
+  const [showLeaveConfirm, setShowLeaveConfirm] = useState<boolean>(false);
+  const [hostClosedInfo, setHostClosedInfo] = useState<{ hostName: string; reason: 'manual' | 'disconnect' } | null>(null);
   const [exportToast, setExportToast] = useState<string | null>(null);
   const [testSummary, setTestSummary] = useState<SuiteSummary | null>(null);
   const [testsRunning, setTestsRunning] = useState<boolean>(false);
@@ -146,6 +176,12 @@ export default function App() {
   avatarIdRef.current = avatarId;
   const viewRef = useRef(view);
   viewRef.current = view;
+  const roomNameRef = useRef(roomName);
+  roomNameRef.current = roomName;
+  const isPublicRef = useRef(isPublic);
+  isPublicRef.current = isPublic;
+  const roleRef = useRef(role);
+  roleRef.current = role;
 
   // Save profile prefs
   useEffect(() => {
@@ -219,6 +255,11 @@ export default function App() {
     if (exportToastTimerRef.current) window.clearTimeout(exportToastTimerRef.current);
     setExportToast(msg);
     exportToastTimerRef.current = window.setTimeout(() => setExportToast(null), 3200);
+  }, []);
+
+  const addRoomNotice = useCallback((text: string, tone: RoomNoticeItem['tone'] = 'info') => {
+    const id = ++roomNoticeSeqRef.current;
+    setRoomNotices((prev) => [...prev.slice(-14), { id, text, tone }]);
   }, []);
 
   const spawnFlyingCard = useCallback((opts: Omit<FlyingCardAnim, 'id'>) => {
@@ -780,6 +821,27 @@ export default function App() {
     [spawnFlyingCard, spawnFloatingBadge, flashExpression, flashBubble, shakeSeat, triggerShake]
   );
 
+  // Host directory metadata sync helper
+  const syncHostDirectoryMeta = useCallback((st: GameState) => {
+    if (!mqttRef.current || mqttRef.current.getRole() !== 'host') return;
+    const isPlaying = st.phase !== 'lobby';
+    const cleanHost = playerNameRef.current.trim() || 'Chủ phòng';
+    const effectiveName = roomNameRef.current.trim() || `Phòng của ${cleanHost}`;
+    const count = isPlaying
+      ? st.players.filter((p) => !p.leftRoom).length
+      : st.players.length;
+    mqttRef.current.updateHostMeta({
+      roomName: effectiveName,
+      hostName: cleanHost,
+      hostAvatar: avatarIdRef.current,
+      modeLabel: PRESET_META[st.rules.preset].name,
+      playerCount: count,
+      maxPlayers: 10,
+      status: isPlaying ? 'playing' : 'lobby',
+      isPublic: isPublicRef.current,
+    });
+  }, []);
+
   // Host commit & broadcast helper
   const commitHostState = useCallback(
     (nextState: GameState, events: GameEvent[]) => {
@@ -787,11 +849,17 @@ export default function App() {
       const myView = sanitizeStateForPlayer(nextState, myIdRef.current);
       setView(myView);
       handleEventsFX(events, nextState.side, nextState.players, nextState.lastPlayedBy);
-      if (peerRef.current && peerRef.current.getRole() === 'host') {
-        peerRef.current.broadcastSanitized((pid) => sanitizeStateForPlayer(nextState, pid), events);
+      if (mqttRef.current && mqttRef.current.getRole() === 'host') {
+        mqttRef.current.broadcastSanitized(
+          (pid) => sanitizeStateForPlayer(nextState, pid),
+          events,
+          nextState.side,
+          nextState.lastPlayedBy
+        );
+        syncHostDirectoryMeta(nextState);
       }
     },
-    [handleEventsFX]
+    [handleEventsFX, syncHostDirectoryMeta]
   );
 
   const dispatchHostAction = useCallback(
@@ -802,9 +870,9 @@ export default function App() {
       if (res.error) {
         if (!('playerId' in action) || action.playerId === myIdRef.current) {
           showBanner({ title: res.error, kind: 'info', accentColor: '#FF8A65' }, 1600);
-        } else if (peerRef.current && peerRef.current.getRole() === 'host') {
+        } else if (mqttRef.current && mqttRef.current.getRole() === 'host') {
           // Always inform remote client and re-sync authoritative state so they never get stuck silently!
-          peerRef.current.sendErrorAndSync(
+          mqttRef.current.sendErrorAndSync(
             action.playerId,
             res.error,
             sanitizeStateForPlayer(current, action.playerId)
@@ -824,8 +892,8 @@ export default function App() {
 
   const dispatchAction = useCallback(
     (action: GameAction) => {
-      if (role === 'client' && peerRef.current) {
-        peerRef.current.sendActionToHost(action);
+      if (role === 'client' && mqttRef.current) {
+        mqttRef.current.sendActionToHost(action);
       } else {
         dispatchHostAction(action);
       }
@@ -846,9 +914,9 @@ export default function App() {
 
   // Quick Play with 3 Bots (offline instant start!)
   const handleQuickPlayBots = useCallback(() => {
-    if (peerRef.current) {
-      peerRef.current.destroy();
-      peerRef.current = null;
+    if (mqttRef.current) {
+      mqttRef.current.destroy();
+      mqttRef.current = null;
     }
     const cleanName = playerNameRef.current.trim() || 'Bạn';
     const lobby = createLobbyState('SOLO', { id: myIdRef.current, name: cleanName, avatarId: avatarIdRef.current }, rules);
@@ -871,6 +939,7 @@ export default function App() {
     setRole('offline');
     setRoomCode('SOLO');
     setInRoom(true);
+    setRoomNotices([]);
     setConnectionStatus('idle');
     setPingMs(null);
     commitHostState(started.state, started.events);
@@ -895,7 +964,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (showRules || showTests || showExportZip) return;
+      if (showRules || showTests || showExportZip || showLeaveConfirm || hostClosedInfo) return;
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         if (inRoom && role === 'host' && hostStateRef.current && hostStateRef.current.players.length >= 2) {
@@ -907,168 +976,52 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, inRoom, role, showRules, showTests, showExportZip, dispatchHostAction, handleQuickPlayBots]);
+  }, [view, inRoom, role, showRules, showTests, showExportZip, showLeaveConfirm, hostClosedInfo, dispatchHostAction, handleQuickPlayBots]);
 
-  // Cleanup peer on unmount (StrictMode safe)
+  // Lightweight Lobby Directory Watcher (active only while browsing lobby outside any room)
+  useEffect(() => {
+    const inGameTable = Boolean(view && view.phase !== 'lobby');
+    if (inRoom || inGameTable) {
+      directoryRef.current?.destroy();
+      directoryRef.current = null;
+      return;
+    }
+    const watcher = new MqttDirectoryWatcher((rooms) => {
+      setOpenRooms(rooms);
+    });
+    directoryRef.current = watcher;
+    return () => {
+      watcher.destroy();
+      if (directoryRef.current === watcher) {
+        directoryRef.current = null;
+      }
+    };
+  }, [inRoom, view?.phase]);
+
+  // Cleanup MQTT room connection on unmount (StrictMode safe)
   useEffect(() => {
     return () => {
-      peerRef.current?.destroy();
-      peerRef.current = null;
+      mqttRef.current?.destroy();
+      mqttRef.current = null;
+      directoryRef.current?.destroy();
+      directoryRef.current = null;
     };
   }, []);
 
-  // Create P2P Host Room
-  const handleCreateRoom = useCallback(async () => {
-    peerRef.current?.destroy();
-    const cleanName = playerNameRef.current.trim() || 'Chủ phòng';
-    const initialCode = generateRoomCode();
-    const lobby = createLobbyState(initialCode, { id: myIdRef.current, name: cleanName, avatarId: avatarIdRef.current }, rules);
-    hostStateRef.current = lobby;
-
-    const mgr = new PeerManager({
-      onStatusChange: (status, detail) => {
-        setConnectionStatus(status);
-        setConnectionDetail(detail || '');
-      },
-      onPingUpdate: (ms) => setPingMs(ms),
-      onRouteChange: (route) => setConnectionRoute(route),
-      onClientJoin: (connId, pid, name, avId) => {
-        const cur = hostStateRef.current;
-        if (!cur) return;
-        let effectivePid = pid;
-        // Guard against duplicate playerId matching host (e.g., cloned tab sessionStorage edge case)
-        if (effectivePid === myIdRef.current) {
-          effectivePid = `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-          mgr.reassignClientPlayerId(connId, effectivePid);
-        }
-
-        const existing = cur.players.find((p) => p.id === effectivePid);
-        if (existing) {
-          existing.connected = true;
-          existing.name = name || existing.name;
-          existing.avatarId = avId;
-        } else if (cur.phase !== 'lobby') {
-          mgr.sendErrorToConn(connId, 'Phòng đang chơi dở, không thể vào thêm lúc này!');
-          return;
-        } else if (cur.players.length >= 10) {
-          mgr.sendErrorToConn(connId, 'Phòng đã đầy (tối đa 10 người chơi).');
-          return;
-        } else {
-          cur.players.push({
-            id: effectivePid,
-            name: name || 'Khách',
-            avatarId: avId,
-            isBot: false,
-            isHost: false,
-            connected: true,
-            hand: [],
-            score: 0,
-            calledUno: false,
-            unoVulnerable: false,
-            isEliminated: false,
-          });
-        }
-        const welcomeView = sanitizeStateForPlayer(cur, effectivePid);
-        mgr.sendWelcome(effectivePid, welcomeView);
-        commitHostState({ ...cur, players: cur.players.slice() }, [
-          { type: 'TOAST', message: `${name} đã vào phòng!` },
-        ]);
-      },
-      onClientLeave: (_connId, pid) => {
-        const cur = hostStateRef.current;
-        if (!cur) return;
-        const p = cur.players.find((pl) => pl.id === pid);
-        if (p) p.connected = false;
-        commitHostState({ ...cur, players: cur.players.slice() }, []);
-      },
-      onClientAction: (_pid, action) => {
-        dispatchHostAction(action);
-      },
-      onError: (msg) => {
-        showBanner({ title: msg, kind: 'info', accentColor: '#FF8A65' }, 2000);
-      },
-    });
-    peerRef.current = mgr;
-    setRole('host');
-
-    try {
-      const finalCode = await mgr.hostRoom(initialCode);
-      if (hostStateRef.current) {
-        hostStateRef.current.roomCode = finalCode;
-      }
-      setRoomCode(finalCode);
-      setInRoom(true);
-      setView(sanitizeStateForPlayer(hostStateRef.current!, myIdRef.current));
-    } catch {
-      // Status already set to error inside PeerManager callback
-    }
-  }, [rules, commitHostState, dispatchHostAction]);
-
-  // Join P2P Room as Client
-  const handleJoinRoom = useCallback(async () => {
-    const code = joinCodeInput.trim().toUpperCase();
-    if (code.length < 4) return;
-    peerRef.current?.destroy();
-    const cleanName = playerNameRef.current.trim() || 'Người chơi';
-
-    const mgr = new PeerManager({
-      onStatusChange: (status, detail) => {
-        setConnectionStatus(status);
-        setConnectionDetail(detail || '');
-      },
-      onPingUpdate: (ms) => setPingMs(ms),
-      onRouteChange: (route) => setConnectionRoute(route),
-      onWelcome: (assignedPid, welcomeView) => {
-        myIdRef.current = assignedPid;
-        try {
-          sessionStorage.setItem('uno_arena_pid', assignedPid);
-        } catch {
-          // ignore
-        }
-        setView(welcomeView);
-        setRules(welcomeView.rules);
-        setRoomCode(welcomeView.roomCode);
-        setInRoom(true);
-      },
-      onStateSync: (nextView, events) => {
-        setView(nextView);
-        setRules(nextView.rules);
-        handleEventsFX(events, nextView.side, nextView.players, nextView.lastPlayedBy);
-      },
-      onError: (msg) => {
-        showBanner({ title: msg, kind: 'info', accentColor: '#FF8A65' }, 2000);
-      },
-      onRoomClosed: () => {
-        showBanner({ title: 'Chủ phòng đã đóng phòng', kind: 'info' }, 2000);
-        setInRoom(false);
-        setView(null);
-        setRole('offline');
-        setRoomCode('');
-        setConnectionStatus('idle');
-        setConnectionRoute('unknown');
-      },
-    });
-    peerRef.current = mgr;
-    setRole('client');
-
-    try {
-      await mgr.joinRoom(code, myIdRef.current, cleanName, avatarIdRef.current);
-    } catch {
-      setRole('offline');
-    }
-  }, [joinCodeInput, handleEventsFX, showBanner]);
-
-  const handleLeaveRoom = useCallback(() => {
-    peerRef.current?.destroy();
-    peerRef.current = null;
+  // Reset UI back to lobby cleanly
+  const resetToLobby = useCallback(() => {
+    mqttRef.current?.destroy();
+    mqttRef.current = null;
     hostStateRef.current = null;
     setRole('offline');
     setInRoom(false);
     setRoomCode('');
     setView(null);
+    setRoomNotices([]);
+    setShowLeaveConfirm(false);
+    setHostClosedInfo(null);
     setConnectionStatus('idle');
     setConnectionDetail('');
-    setConnectionRoute('unknown');
     setPingMs(null);
     setRoulette(null);
     setShowdown(null);
@@ -1080,6 +1033,323 @@ export default function App() {
     setSpeechBubbles({});
     setShakingPlayerIds(new Set());
   }, []);
+
+  const handleRefreshDirectory = useCallback(() => {
+    directoryRef.current?.refresh();
+  }, []);
+
+  const handleIsPublicChange = useCallback((val: boolean) => {
+    setIsPublic(val);
+    if (mqttRef.current && mqttRef.current.getRole() === 'host') {
+      mqttRef.current.updateHostMeta({ isPublic: val });
+    }
+  }, []);
+
+  // Create Online MQTT Host Room
+  const handleCreateRoom = useCallback(async () => {
+    mqttRef.current?.destroy();
+    const cleanName = playerNameRef.current.trim() || 'Chủ phòng';
+    const effectiveRoomName = roomNameRef.current.trim() || `Phòng của ${cleanName}`;
+    setRoomName(effectiveRoomName);
+    setRoomNotices([]);
+    setHostClosedInfo(null);
+
+    const initialCode = generateRoomCode();
+    const lobby = createLobbyState(initialCode, { id: myIdRef.current, name: cleanName, avatarId: avatarIdRef.current }, rules);
+    hostStateRef.current = lobby;
+
+    const mgr = new MqttRoomManager({
+      onStatusChange: (status, detail) => {
+        setConnectionStatus(status);
+        setConnectionDetail(detail || '');
+      },
+      onBrokerChange: (b) => {
+        setBrokerIdx(b.id);
+      },
+      onPingUpdate: (ms) => setPingMs(ms),
+      onClientReconnect: (pid) => {
+        const cur = hostStateRef.current;
+        if (!cur) return;
+        const existing = cur.players.find((p) => p.id === pid);
+        if (!existing) return;
+        const wasLeft = Boolean(existing.leftRoom);
+        existing.connected = true;
+        existing.leftRoom = false;
+        existing.leftReason = undefined;
+        if (wasLeft) {
+          existing.isBot = false;
+          const msg = `${existing.name} đã quay lại bàn!`;
+          addRoomNotice(msg, 'success');
+          showBanner({ title: msg, kind: 'info', accentColor: '#69F0AE' }, 2000);
+          mgr.publishSharedEvent({
+            type: 'PLAYER_RECONNECTED',
+            playerId: pid,
+            playerName: existing.name,
+            ts: Date.now(),
+          });
+          commitHostState(
+            {
+              ...cur,
+              players: cur.players.slice(),
+              actionLog: [...cur.actionLog, msg].slice(-20),
+            },
+            []
+          );
+        }
+      },
+      onClientJoin: (pid, name, avId) => {
+        const cur = hostStateRef.current;
+        if (!cur) return;
+
+        const existing = cur.players.find((p) => p.id === pid);
+        if (existing) {
+          existing.connected = true;
+          existing.name = name || existing.name;
+          existing.avatarId = avId;
+          const welcomeView = sanitizeStateForPlayer(cur, pid);
+          mgr.sendWelcome(pid, welcomeView);
+          return;
+        }
+
+        if (cur.phase !== 'lobby') {
+          mgr.sendErrorToClient(pid, 'Phòng đang chơi dở, không thể vào thêm lúc này!');
+          return;
+        }
+        if (cur.players.length >= 10) {
+          mgr.sendErrorToClient(pid, 'Phòng đã đầy (tối đa 10 người chơi).');
+          return;
+        }
+
+        const cleanGuest = name || 'Khách';
+        cur.players.push({
+          id: pid,
+          name: cleanGuest,
+          avatarId: avId,
+          isBot: false,
+          isHost: false,
+          connected: true,
+          hand: [],
+          score: 0,
+          calledUno: false,
+          unoVulnerable: false,
+          isEliminated: false,
+        });
+        const welcomeView = sanitizeStateForPlayer(cur, pid);
+        mgr.sendWelcome(pid, welcomeView);
+        addRoomNotice(`${cleanGuest} đã vào phòng`, 'success');
+        commitHostState({ ...cur, players: cur.players.slice() }, [
+          { type: 'TOAST', message: `${cleanGuest} đã vào phòng!` },
+        ]);
+      },
+      onClientSyncRequest: (pid) => {
+        const cur = hostStateRef.current;
+        if (!cur) return;
+        const existing = cur.players.find((p) => p.id === pid);
+        if (!existing) return;
+        mgr.sendWelcome(pid, sanitizeStateForPlayer(cur, pid));
+      },
+      onClientLeave: (pid, reason: LeaveReason, isLwt: boolean) => {
+        const cur = hostStateRef.current;
+        if (!cur) return;
+        const idx = cur.players.findIndex((pl) => pl.id === pid);
+        if (idx < 0) return;
+        const leavingPlayer = cur.players[idx];
+
+        if (cur.phase === 'lobby') {
+          const nextPlayers = cur.players.filter((pl) => pl.id !== pid);
+          mgr.removeKnownClient(pid);
+          const msg =
+            isLwt || reason === 'disconnect'
+              ? `${leavingPlayer.name} đã mất kết nối`
+              : `${leavingPlayer.name} đã rời phòng`;
+          addRoomNotice(msg, isLwt || reason === 'disconnect' ? 'warn' : 'danger');
+          showBanner({ title: msg, kind: 'info', accentColor: '#FF8A65' }, 2200);
+          mgr.publishSharedEvent({
+            type: 'PLAYER_LEFT',
+            playerId: pid,
+            playerName: leavingPlayer.name,
+            reason,
+            ts: Date.now(),
+          });
+          commitHostState({ ...cur, players: nextPlayers }, []);
+        } else {
+          // During active game: keep player entry to conserve cards, mark leftRoom & let Bot AI take over temporarily
+          if (leavingPlayer.leftRoom) return;
+          leavingPlayer.leftRoom = true;
+          leavingPlayer.leftReason = reason;
+          leavingPlayer.isBot = true;
+          leavingPlayer.connected = false;
+          const msg = `${leavingPlayer.name} đã thoát khỏi ván đấu! Bot sẽ đánh thay.`;
+          addRoomNotice(msg, 'warn');
+          showBanner(
+            {
+              title: `${leavingPlayer.name} đã thoát!`,
+              subtitle: 'Bot AI sẽ đánh thay',
+              kind: 'info',
+              accentColor: '#FFD54F',
+            },
+            2500
+          );
+          mgr.publishSharedEvent({
+            type: 'PLAYER_LEFT',
+            playerId: pid,
+            playerName: leavingPlayer.name,
+            reason,
+            ts: Date.now(),
+          });
+          commitHostState(
+            {
+              ...cur,
+              players: cur.players.slice(),
+              actionLog: [...cur.actionLog, msg].slice(-20),
+            },
+            []
+          );
+        }
+      },
+      onClientAction: (_pid, action) => {
+        dispatchHostAction(action);
+      },
+      onError: (msg) => {
+        showBanner({ title: msg, kind: 'info', accentColor: '#FF8A65' }, 2200);
+      },
+    });
+    mqttRef.current = mgr;
+    setRole('host');
+
+    try {
+      const result = await mgr.hostRoom(initialCode, myIdRef.current, {
+        roomName: effectiveRoomName,
+        hostName: cleanName,
+        hostAvatar: avatarIdRef.current,
+        modeLabel: PRESET_META[rules.preset].name,
+        playerCount: lobby.players.length,
+        maxPlayers: 10,
+        status: 'lobby',
+        isPublic: isPublicRef.current,
+      });
+      if (hostStateRef.current) {
+        hostStateRef.current.roomCode = result.roomCode;
+      }
+      setBrokerIdx(result.brokerIdx);
+      setRoomCode(result.roomCode);
+      setInRoom(true);
+      setView(sanitizeStateForPlayer(hostStateRef.current!, myIdRef.current));
+      addRoomNotice(`Đã tạo phòng ${result.roomCode} trên ${MQTT_BROKERS[result.brokerIdx].name}`, 'success');
+    } catch {
+      setRole('offline');
+    }
+  }, [rules, addRoomNotice, commitHostState, dispatchHostAction, showBanner]);
+
+  // Join Online MQTT Room as Client (from code input or Open Rooms directory)
+  const handleJoinRoom = useCallback(
+    async (overrideCode?: string, overrideBrokerIdx?: number | null) => {
+      const code = (overrideCode ?? joinCodeInput).trim().toUpperCase();
+      if (code.length < 4) return;
+      mqttRef.current?.destroy();
+      const cleanName = playerNameRef.current.trim() || 'Người chơi';
+      setRoomNotices([]);
+      setHostClosedInfo(null);
+
+      const preferredBroker =
+        overrideBrokerIdx !== undefined
+          ? overrideBrokerIdx
+          : code === joinCodeInput.trim().toUpperCase()
+          ? urlBrokerIdxRef.current
+          : null;
+
+      const mgr = new MqttRoomManager({
+        onStatusChange: (status, detail) => {
+          setConnectionStatus(status);
+          setConnectionDetail(detail || '');
+        },
+        onBrokerChange: (b) => {
+          setBrokerIdx(b.id);
+        },
+        onPingUpdate: (ms) => setPingMs(ms),
+        onWelcome: (assignedPid, joinedRoomName, welcomeView) => {
+          myIdRef.current = assignedPid;
+          try {
+            sessionStorage.setItem('uno_arena_pid', assignedPid);
+          } catch {
+            // ignore
+          }
+          setRoomName(joinedRoomName);
+          setView(welcomeView);
+          setRules(welcomeView.rules);
+          setRoomCode(welcomeView.roomCode);
+          setInRoom(true);
+        },
+        onStateSync: (nextView, events) => {
+          setView(nextView);
+          setRules(nextView.rules);
+          handleEventsFX(events, nextView.side, nextView.players, nextView.lastPlayedBy);
+        },
+        onSharedRoomEvent: (ev: SharedRoomEvent) => {
+          // Ignore GAME_EVENTS because private STATE_SYNC already delivers personalized events + drawn cards
+          if (ev.type === 'GAME_EVENTS') return;
+          if (ev.type === 'PLAYER_LEFT') {
+            const curView = viewRef.current;
+            const inGame = Boolean(curView && curView.phase !== 'lobby');
+            const msg = inGame
+              ? `${ev.playerName} đã thoát khỏi ván đấu! Bot sẽ đánh thay.`
+              : ev.reason === 'disconnect'
+              ? `${ev.playerName} đã mất kết nối`
+              : `${ev.playerName} đã rời phòng`;
+            addRoomNotice(msg, inGame || ev.reason === 'disconnect' ? 'warn' : 'danger');
+            showBanner(
+              {
+                title: inGame ? `${ev.playerName} đã thoát!` : msg,
+                subtitle: inGame ? 'Bot AI sẽ đánh thay' : undefined,
+                kind: 'info',
+                accentColor: inGame ? '#FFD54F' : '#FF8A65',
+              },
+              2400
+            );
+          } else if (ev.type === 'PLAYER_RECONNECTED') {
+            const msg = `${ev.playerName} đã quay lại bàn!`;
+            addRoomNotice(msg, 'success');
+            showBanner({ title: msg, kind: 'info', accentColor: '#69F0AE' }, 2000);
+          } else if (ev.type === 'ROOM_STATE_NOTICE') {
+            addRoomNotice(ev.message, ev.tone ?? 'info');
+            showBanner({ title: ev.message, kind: 'info' }, 1800);
+          }
+        },
+        onHostLeft: (hostName, reason) => {
+          mqttRef.current?.destroy();
+          mqttRef.current = null;
+          setHostClosedInfo({ hostName, reason });
+        },
+        onError: (msg) => {
+          showBanner({ title: msg, kind: 'info', accentColor: '#FF8A65' }, 2200);
+        },
+      });
+      mqttRef.current = mgr;
+      setRole('client');
+
+      try {
+        const res = await mgr.joinRoom(code, myIdRef.current, cleanName, avatarIdRef.current, preferredBroker);
+        setBrokerIdx(res.brokerIdx);
+      } catch {
+        setRole('offline');
+      }
+    },
+    [joinCodeInput, addRoomNotice, handleEventsFX, showBanner]
+  );
+
+  // Trigger in-app leave confirmation modal (never window.confirm!)
+  const handleRequestLeaveRoom = useCallback(() => {
+    setShowLeaveConfirm(true);
+  }, []);
+
+  const handleConfirmLeaveRoom = useCallback(async () => {
+    setShowLeaveConfirm(false);
+    const mgr = mqttRef.current;
+    if (mgr && roleRef.current !== 'offline') {
+      await mgr.leaveGracefully();
+    }
+    resetToLobby();
+  }, [resetToLobby]);
 
   const handleSelectPreset = useCallback(
     (preset: PresetId) => {
@@ -1131,10 +1401,15 @@ export default function App() {
     (pid: string) => {
       const cur = hostStateRef.current;
       if (!cur) return;
+      const target = cur.players.find((p) => p.id === pid);
       const next = { ...cur, players: cur.players.filter((p) => p.id !== pid || p.isHost) };
+      if (target && !target.isHost && mqttRef.current?.getRole() === 'host') {
+        mqttRef.current.removeKnownClient(pid);
+        addRoomNotice(`${target.name} đã bị mời khỏi phòng`, 'danger');
+      }
       commitHostState(next, []);
     },
-    [commitHostState]
+    [addRoomNotice, commitHostState]
   );
 
   // Bot AI driver loop (only runs on Host / Offline!)
@@ -1332,22 +1607,31 @@ export default function App() {
           avatarId={avatarId}
           rules={rules}
           roomCode={roomCode}
+          roomName={roomName}
+          isPublic={isPublic}
+          brokerIdx={brokerIdx}
+          brokerName={MQTT_BROKERS[brokerIdx]?.name ?? 'HiveMQ'}
           joinCodeInput={joinCodeInput}
           isHost={role !== 'client'}
           inRoom={inRoom}
           players={view?.players ?? []}
+          openRooms={openRooms}
+          roomNotices={roomNotices}
           connectionStatus={connectionStatus}
           connectionDetail={connectionDetail}
-          connectionRoute={connectionRoute}
           pingMs={pingMs}
           onNameChange={setPlayerName}
           onAvatarChange={setAvatarId}
+          onRoomNameChange={setRoomName}
+          onIsPublicChange={handleIsPublicChange}
           onSelectPreset={handleSelectPreset}
           onUpdateRules={handleUpdateRules}
           onJoinCodeChange={setJoinCodeInput}
           onCreateRoom={handleCreateRoom}
-          onJoinRoom={handleJoinRoom}
-          onLeaveRoom={handleLeaveRoom}
+          onJoinRoom={() => handleJoinRoom()}
+          onJoinDirectoryRoom={(code, bIdx) => handleJoinRoom(code, bIdx)}
+          onRefreshDirectory={handleRefreshDirectory}
+          onLeaveRoom={handleRequestLeaveRoom}
           onQuickPlayBots={handleQuickPlayBots}
           onStartRoomGame={() => dispatchHostAction({ type: 'START_GAME' })}
           onAddBot={handleAddBot}
@@ -1375,7 +1659,7 @@ export default function App() {
           onOpenRules={() => setShowRules(true)}
           onOpenTests={handleRunTests}
           onOpenExportZip={() => setShowExportZip(true)}
-          onLeaveRoom={handleLeaveRoom}
+          onLeaveRoom={handleRequestLeaveRoom}
           onPlayCard={handlePlayCard}
           onPlayMultiCards={handlePlayMultiCards}
           onDrawOrPass={handleDrawOrPass}
@@ -1455,7 +1739,7 @@ export default function App() {
           isMatchOver={view.phase === 'game_over'}
           isHost={role !== 'client'}
           onNextRound={() => dispatchHostAction({ type: 'NEXT_ROUND' })}
-          onBackToLobby={handleLeaveRoom}
+          onBackToLobby={handleRequestLeaveRoom}
         />
       )}
 
@@ -1513,6 +1797,26 @@ export default function App() {
           running={testsRunning}
           onRerun={handleRunTests}
           onClose={() => setShowTests(false)}
+        />
+      )}
+
+      {/* In-app Leave Confirmation Modal */}
+      {showLeaveConfirm && (
+        <LeaveConfirmModal
+          isHost={role === 'host'}
+          isOnline={role !== 'offline'}
+          inGame={Boolean(showGameTable)}
+          onCancel={() => setShowLeaveConfirm(false)}
+          onConfirm={handleConfirmLeaveRoom}
+        />
+      )}
+
+      {/* Host Closed Room Modal (clients only) */}
+      {hostClosedInfo && (
+        <HostLeftModal
+          hostName={hostClosedInfo.hostName}
+          reason={hostClosedInfo.reason}
+          onBackToLobby={resetToLobby}
         />
       )}
     </div>

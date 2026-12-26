@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Award, Check, ShieldAlert, Trophy, X } from 'lucide-react';
+import { Award, Check, DoorOpen, LogOut, ShieldAlert, Trophy, X } from 'lucide-react';
 import { getSideColors } from '../engine/gameEngine';
 import {
   ActiveColor,
@@ -368,12 +368,108 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             </ul>
           </section>
           <section>
-            <h3 className="font-display text-base font-bold text-amber-300">Kết nối P2P cùng mạng LAN / Online</h3>
+            <h3 className="font-display text-base font-bold text-amber-300">Chơi Online cùng bạn bè (MQTT)</h3>
             <p className="mt-1">
-              Dùng WebRTC PeerJS trực tiếp (Host làm trọng tài, Client chỉ nhận state đã che bài đối thủ). Tạo phòng để nhận mã 4 ký tự, gửi link hoặc cho bạn bè quét mã QR.
+              Kết nối trực tiếp qua MQTT over WebSockets (TLS 443) xuyên Wi-Fi &amp; 4G/5G không cần server riêng. Host làm trọng tài và gửi state đã che bài riêng cho từng người chơi. Có thể mở phòng công khai trên sảnh <strong>Phòng đang mở</strong>, gửi link hoặc quét mã QR.
             </p>
           </section>
         </div>
+      </motion.div>
+    </div>
+  );
+};
+
+export const LeaveConfirmModal: React.FC<{
+  isHost: boolean;
+  isOnline: boolean;
+  inGame: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}> = ({ isHost, isOnline, inGame, onCancel, onConfirm }) => {
+  const description = isOnline
+    ? isHost
+      ? 'Bạn đang là chủ phòng. Nếu thoát ngay bây giờ, phòng sẽ đóng lại với tất cả người chơi khác.'
+      : inGame
+      ? 'Bạn sắp rời khỏi ván đấu đang diễn ra. Hệ thống sẽ thông báo cho cả phòng và để Bot AI đánh thay cho tới khi bạn quay lại.'
+      : 'Bạn chắc chắn muốn rời khỏi phòng chờ này?'
+    : 'Bạn muốn thoát ván chơi hiện tại và quay về sảnh chính?';
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Xác nhận thoát phòng"
+    >
+      <motion.div
+        initial={{ scale: 0.9, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        className="w-full max-w-sm rounded-2xl border border-rose-400/40 bg-[#14171a] p-5 text-center text-white shadow-2xl"
+      >
+        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-rose-500/20 text-rose-300">
+          <LogOut className="h-6 w-6" />
+        </div>
+        <h2 className="font-display text-xl font-bold">
+          {isOnline ? (isHost ? 'Đóng & thoát phòng?' : 'Rời khỏi phòng?') : 'Thoát ván đấu?'}
+        </h2>
+        <p className="mt-2 text-xs leading-relaxed text-white/80">{description}</p>
+        <div className="mt-5 grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-xl border border-white/20 bg-white/10 px-3 py-2.5 text-sm font-bold text-white hover:bg-white/20"
+          >
+            Ở lại
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            data-testid="confirm-leave-btn"
+            className="rounded-xl bg-rose-500 px-3 py-2.5 text-sm font-bold text-white shadow-lg hover:bg-rose-400"
+          >
+            {isOnline && isHost ? 'Đóng phòng' : 'Thoát ngay'}
+          </button>
+        </div>
+      </motion.div>
+    </div>
+  );
+};
+
+export const HostLeftModal: React.FC<{
+  hostName: string;
+  reason: 'manual' | 'disconnect';
+  onBackToLobby: () => void;
+}> = ({ hostName, reason, onBackToLobby }) => {
+  return (
+    <div
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Chủ phòng đã thoát"
+    >
+      <motion.div
+        initial={{ scale: 0.9, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        className="w-full max-w-sm rounded-2xl border border-amber-300/50 bg-[#0d1f1b] p-6 text-center text-white shadow-2xl"
+      >
+        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-400/20 text-amber-300">
+          <DoorOpen className="h-6 w-6" />
+        </div>
+        <h2 className="font-display text-xl font-bold text-white">
+          Chủ phòng ({hostName}) đã thoát — phòng đã đóng!
+        </h2>
+        <p className="mt-2 text-xs text-white/75">
+          {reason === 'disconnect'
+            ? 'Kết nối tới chủ phòng bị gián đoạn đột ngột.'
+            : 'Chủ phòng đã chủ động đóng phòng chơi.'}
+        </p>
+        <button
+          type="button"
+          onClick={onBackToLobby}
+          className="mt-5 w-full rounded-xl bg-amber-400 px-5 py-2.5 font-display text-sm font-bold text-slate-950 shadow-lg hover:bg-amber-300"
+        >
+          Về sảnh chính
+        </button>
       </motion.div>
     </div>
   );

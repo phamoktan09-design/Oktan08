@@ -31,7 +31,7 @@ const BINARY_EXT = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|mp3|wav|ogg|mp4|web
 
 const DEPLOY_GUIDE_CONTENT = `# Hướng dẫn chạy & chia sẻ UNO Arena Pro
 
-File nén này chứa toàn bộ mã nguồn sạch của **UNO Arena Pro** (React + TypeScript + Vite + Tailwind CSS + PeerJS WebRTC P2P). Không chứa \`.env\` hay khóa bí mật.
+File nén này chứa toàn bộ mã nguồn sạch của **UNO Arena Pro** (React + TypeScript + Vite + Tailwind CSS + MQTT over WebSockets Online). Không chứa \`.env\` hay khóa bí mật.
 
 ## Cách 1: Đưa lên web miễn phí bằng Netlify Drop (gửi link/QR cho bạn bè)
 1. Giải nén file \`uno-arena-pro.zip\`, mở Terminal tại thư mục dự án và build ra thư mục \`dist/\`:
@@ -41,7 +41,7 @@ File nén này chứa toàn bộ mã nguồn sạch của **UNO Arena Pro** (Rea
    \`\`\`
 2. Truy cập [https://app.netlify.com/drop](https://app.netlify.com/drop) và đăng nhập tài khoản miễn phí.
 3. Kéo thả thư mục **\`dist\`** vừa build vào khung Upload.
-4. Chờ ~15 giây để nhận đường link \`https://....netlify.app\` → mở lên, bấm **Tạo phòng P2P** và đưa mã QR cho bạn bè quét bằng điện thoại!
+4. Chờ ~15 giây để nhận đường link \`https://....netlify.app\` → mở lên, bấm **Tạo phòng Online** và đưa mã QR cho bạn bè quét bằng điện thoại!
 
 *(Gợi ý: Bạn cũng có thể đẩy mã nguồn lên GitHub rồi kết nối Netlify / Vercel / Cloudflare Pages với Build command \`npm run build\` và Publish directory \`dist\`.)*
 

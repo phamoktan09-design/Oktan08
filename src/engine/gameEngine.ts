@@ -2205,6 +2205,7 @@ export function sanitizeStateForPlayer(state: GameState, viewerId: string): Sani
       calledUno: p.calledUno,
       unoVulnerable: p.unoVulnerable,
       isEliminated: p.isEliminated,
+      ...(p.leftRoom ? { leftRoom: true, leftReason: p.leftReason } : {}),
       isLinked: Boolean(
         state.drawnTogether && (state.drawnTogether.playerA === p.id || state.drawnTogether.playerB === p.id)
       ),
