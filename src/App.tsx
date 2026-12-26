@@ -18,6 +18,7 @@ import {
 } from './components/Modals';
 import { CharacterExpression } from './components/SeatedCharacter';
 import {
+  FloatingBadgeAnim,
   FlyingCardAnim,
   getCenterPilePos,
   getPlayerSeatCenter,
@@ -33,6 +34,7 @@ import {
   ActiveColor,
   BOT_NAMES,
   Card,
+  COLOR_HEX,
   COLOR_LABELS_VI,
   GameAction,
   GameEvent,
@@ -110,6 +112,7 @@ export default function App() {
   const [showdown, setShowdown] = useState<ChallengeShowdownData | null>(null);
   const [flyingCards, setFlyingCards] = useState<FlyingCardAnim[]>([]);
   const [beams, setBeams] = useState<NeonBeamAnim[]>([]);
+  const [floatingBadges, setFloatingBadges] = useState<FloatingBadgeAnim[]>([]);
   const [playerExpressions, setPlayerExpressions] = useState<Record<string, CharacterExpression>>({});
   const [speechBubbles, setSpeechBubbles] = useState<Record<string, string>>({});
   const [shakingPlayerIds, setShakingPlayerIds] = useState<Set<string>>(() => new Set());
@@ -120,8 +123,8 @@ export default function App() {
   const eventSeqRef = useRef(0);
   const shakeTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
-  const rouletteTimerRef = useRef<number | null>(null);
   const exportToastTimerRef = useRef<number | null>(null);
+  const pendingChallengeDrawsRef = useRef<Array<{ ev: Extract<GameEvent, { type: 'CARDS_DRAWN' }>; side: 'light' | 'dark' }>>([]);
   const exprTimersRef = useRef<Map<string, number>>(new Map());
   const bubbleTimersRef = useRef<Map<string, number>>(new Map());
   const seatShakeTimersRef = useRef<Map<string, number>>(new Map());
@@ -216,13 +219,22 @@ export default function App() {
 
   const spawnFlyingCard = useCallback((opts: Omit<FlyingCardAnim, 'id'>) => {
     const id = ++eventSeqRef.current;
-    const durationMs = fastModeRef.current ? Math.max(160, Math.round(opts.durationMs * 0.55)) : opts.durationMs;
+    const durationMs = fastModeRef.current ? Math.max(180, Math.round(opts.durationMs * 0.58)) : opts.durationMs;
     const delayMs = fastModeRef.current ? Math.round((opts.delayMs ?? 0) * 0.45) : opts.delayMs ?? 0;
     const anim: FlyingCardAnim = { ...opts, id, durationMs, delayMs };
-    setFlyingCards((prev) => [...prev.slice(-16), anim]);
+    setFlyingCards((prev) => [...prev.slice(-24), anim]);
     window.setTimeout(() => {
       setFlyingCards((prev) => prev.filter((item) => item.id !== id));
-    }, durationMs + delayMs + 120);
+    }, durationMs + delayMs + 140);
+  }, []);
+
+  const spawnFloatingBadge = useCallback((opts: Omit<FloatingBadgeAnim, 'id'>) => {
+    const id = ++eventSeqRef.current;
+    const anim: FloatingBadgeAnim = { ...opts, id };
+    setFloatingBadges((prev) => [...prev.slice(-8), anim]);
+    window.setTimeout(() => {
+      setFloatingBadges((prev) => prev.filter((item) => item.id !== id));
+    }, 1350);
   }, []);
 
   const spawnBeam = useCallback((opts: Omit<NeonBeamAnim, 'id'>, durationMs = 950) => {
@@ -286,6 +298,89 @@ export default function App() {
     seatShakeTimersRef.current.set(playerId, timer);
   }, []);
 
+  const playDrawBurstFX = useCallback(
+    (ev: Extract<GameEvent, { type: 'CARDS_DRAWN' }>, currentSide: 'light' | 'dark') => {
+      const drawPos = getCenterPilePos('draw');
+      const targetPos = getPlayerSeatCenter(ev.playerId);
+      const isMe = ev.playerId === myIdRef.current;
+      const isPenalty = ev.count >= 2;
+      const flyCount = ev.count >= 99 ? 12 : Math.min(ev.count, 10);
+      const glowColor =
+        ev.count >= 99
+          ? 'rgba(255, 30, 56, 0.9)'
+          : ev.count >= 4
+          ? 'rgba(255, 109, 0, 0.85)'
+          : ev.count >= 2
+          ? 'rgba(255, 213, 79, 0.78)'
+          : undefined;
+
+      for (let i = 0; i < flyCount; i++) {
+        const revealedSelfCard = isMe && ev.cards && ev.cards[i] ? ev.cards[i] : undefined;
+        spawnFlyingCard({
+          card: revealedSelfCard,
+          side: currentSide,
+          faceDownStart: true,
+          faceDownEnd: revealedSelfCard ? false : true,
+          fromX: drawPos.x,
+          fromY: drawPos.y,
+          toX: targetPos.x + (i - (flyCount - 1) / 2) * (flyCount > 5 ? 9 : 13),
+          toY: targetPos.y + (isMe ? -18 : 0),
+          durationMs: isPenalty ? 490 : 520,
+          delayMs: i * (flyCount >= 8 ? 68 : 85),
+          rotateEnd: (i - (flyCount - 1) / 2) * 6,
+          arcHeight: isPenalty ? 76 : 56,
+          glowColor,
+        });
+      }
+
+      if (ev.count > 0) {
+        spawnFloatingBadge({
+          x: targetPos.x,
+          y: isMe ? targetPos.y - 72 : targetPos.y - 24,
+          text: `+${ev.count}`,
+          color: ev.count >= 99 ? '#FFD000' : ev.count >= 4 ? '#FF7043' : isPenalty ? '#FFD54F' : '#80DEEA',
+          borderColor: ev.count >= 99 ? '#FF1E38' : ev.count >= 4 ? '#FF5252' : '#FFD54F',
+        });
+      }
+
+      if (ev.requestedCount && ev.count < ev.requestedCount) {
+        flashExpression(ev.playerId, 'panicked', 2000);
+        flashBubble(ev.playerId, ev.count > 0 ? `+${ev.count} (CẠN)` : 'CẠN NỌC!', 1800);
+        shakeSeat(ev.playerId, 680);
+        showBanner(
+          {
+            title: `CẠN NỌC · ${ev.playerName}`,
+            subtitle: `Rút ${ev.count}/${ev.requestedCount} lá (bật Mercy để KO tức thì)`,
+            kind: 'info',
+            accentColor: '#FF8A65',
+          },
+          2100
+        );
+      } else if (ev.count >= 4) {
+        flashExpression(ev.playerId, 'panicked', 2000);
+        flashBubble(ev.playerId, `+${ev.count}!`, 1700);
+        shakeSeat(ev.playerId, 720);
+      } else if (ev.count >= 2) {
+        flashExpression(ev.playerId, 'panicked', 1300);
+        flashBubble(ev.playerId, `+${ev.count}`, 1200);
+      }
+
+      if (ev.count >= 99) {
+        soundFX.mythic99();
+        triggerShake('mythic');
+      } else if (ev.count >= 6 || (ev.requestedCount ?? 0) >= 6) {
+        soundFX.drawPenalty(ev.count || ev.requestedCount || 6);
+        triggerShake('heavy');
+      } else if (ev.count >= 2) {
+        soundFX.drawPenalty(ev.count);
+        triggerShake('light');
+      } else {
+        soundFX.cardDraw();
+      }
+    },
+    [spawnFlyingCard, spawnFloatingBadge, flashExpression, flashBubble, shakeSeat, showBanner, triggerShake]
+  );
+
   const handleEventsFX = useCallback(
     (
       events: GameEvent[],
@@ -315,7 +410,7 @@ export default function App() {
               fromY: from.y,
               toX: to.x,
               toY: to.y,
-              durationMs: 420,
+              durationMs: 440,
               rotateEnd: Math.round((Math.random() - 0.5) * 16),
             });
             if (ev.isJumpIn) {
@@ -326,55 +421,12 @@ export default function App() {
             break;
           }
           case 'CARDS_DRAWN': {
-            soundFX.cardDraw();
-            const drawPos = getCenterPilePos('draw');
-            const targetPos = getPlayerSeatCenter(ev.playerId);
-            const flyCount = Math.min(ev.count, 5);
-            for (let i = 0; i < flyCount; i++) {
-              spawnFlyingCard({
-                side: currentSide,
-                faceDownStart: true,
-                faceDownEnd: true,
-                fromX: drawPos.x,
-                fromY: drawPos.y,
-                toX: targetPos.x + (i - (flyCount - 1) / 2) * 8,
-                toY: targetPos.y,
-                durationMs: 380,
-                delayMs: i * 80,
-                rotateEnd: (i - (flyCount - 1) / 2) * 7,
-              });
+            if (hasChallengeReveal) {
+              // Defer penalty draw flight until ChallengeShowdown finishes so players actually SEE cards leave the draw pile!
+              pendingChallengeDrawsRef.current.push({ ev, side: currentSide });
+              break;
             }
-            if (ev.requestedCount && ev.count < ev.requestedCount) {
-              flashExpression(ev.playerId, 'panicked', 2000);
-              flashBubble(ev.playerId, ev.count > 0 ? `+${ev.count} (CẠN)` : 'CẠN NỌC!', 1800);
-              shakeSeat(ev.playerId, 680);
-              showBanner(
-                {
-                  title: `CẠN NỌC · ${ev.playerName}`,
-                  subtitle: `Rút ${ev.count}/${ev.requestedCount} lá (bật Mercy để KO tức thì)`,
-                  kind: 'info',
-                  accentColor: '#FF8A65',
-                },
-                2100
-              );
-            } else if (ev.count >= 4) {
-              flashExpression(ev.playerId, 'panicked', 1900);
-              flashBubble(ev.playerId, `+${ev.count}!`, 1500);
-              shakeSeat(ev.playerId, 680);
-            } else if (ev.count >= 2) {
-              flashExpression(ev.playerId, 'panicked', 1200);
-              flashBubble(ev.playerId, `+${ev.count}`, 1100);
-            }
-            if (ev.count >= 99) {
-              soundFX.mythic99();
-              triggerShake('mythic');
-            } else if (ev.count >= 6 || (ev.requestedCount ?? 0) >= 6) {
-              soundFX.drawPenalty(ev.count || ev.requestedCount || 6);
-              triggerShake('heavy');
-            } else if (ev.count >= 2) {
-              soundFX.drawPenalty(ev.count);
-              triggerShake('light');
-            }
+            playDrawBurstFX(ev, currentSide);
             break;
           }
           case 'DIRECTION_REVERSED':
@@ -463,19 +515,17 @@ export default function App() {
             break;
           case 'ROULETTE_REVEAL': {
             soundFX.cardDraw();
-            flashExpression(ev.victimId, 'panicked', 2200);
+            flashExpression(ev.victimId, 'panicked', 2600);
             const id = ++eventSeqRef.current;
-            if (rouletteTimerRef.current) window.clearTimeout(rouletteTimerRef.current);
             setRoulette({
               id,
+              victimId: ev.victimId,
               victimName: ev.victimName,
               targetColor: ev.targetColor,
               revealed: ev.revealed,
               side: currentSide,
+              isDrawColor: currentSide === 'dark',
             });
-            rouletteTimerRef.current = window.setTimeout(() => {
-              setRoulette((prev) => (prev?.id === id ? null : prev));
-            }, 2400);
             break;
           }
           case 'POINT_TAKEN_RESOLVED': {
@@ -516,7 +566,9 @@ export default function App() {
             const id = ++eventSeqRef.current;
             setShowdown({
               id,
+              challengerId: ev.challengerId,
               challengerName: ev.challengerName,
+              accusedId: ev.accusedId,
               accusedName: ev.accusedName,
               accusedAvatarId: ev.accusedAvatarId,
               accusedIsBot: ev.accusedIsBot,
@@ -657,7 +709,71 @@ export default function App() {
         }
       }
     },
-    [showBanner, triggerShake, spawnFlyingCard, spawnBeam, flashExpression, flashBubble, shakeSeat]
+    [showBanner, triggerShake, spawnFlyingCard, spawnBeam, flashExpression, flashBubble, shakeSeat, playDrawBurstFX]
+  );
+
+  const handleShowdownComplete = useCallback(() => {
+    setShowdown(null);
+    const queued = pendingChallengeDrawsRef.current.splice(0);
+    if (queued.length > 0) {
+      window.setTimeout(() => {
+        for (const item of queued) {
+          playDrawBurstFX(item.ev, item.side);
+        }
+      }, 60);
+    }
+  }, [playDrawBurstFX]);
+
+  const handleRouletteComplete = useCallback(
+    (data: RouletteOverlayData) => {
+      setRoulette((prev) => (prev?.id === data.id ? null : prev));
+      const drawPos = getCenterPilePos('draw');
+      const targetPos = getPlayerSeatCenter(data.victimId);
+      const isMe = data.victimId === myIdRef.current;
+      const total = data.revealed.length;
+      if (total <= 0) return;
+
+      // Always keep the last matching-color card at the end of the flying stream!
+      const flySlice = data.revealed.slice(-Math.min(total, 10));
+      const targetHex = COLOR_HEX[data.targetColor];
+
+      window.setTimeout(() => {
+        flySlice.forEach((card, idx) => {
+          const isFinal = idx === flySlice.length - 1;
+          spawnFlyingCard({
+            card,
+            side: data.side,
+            faceDownStart: false,
+            faceDownEnd: false,
+            fromX: drawPos.x,
+            fromY: drawPos.y,
+            toX: targetPos.x + (idx - (flySlice.length - 1) / 2) * 10,
+            toY: targetPos.y + (isMe ? -18 : 0),
+            durationMs: 520,
+            delayMs: idx * 75,
+            rotateEnd: (idx - (flySlice.length - 1) / 2) * 6,
+            arcHeight: 82,
+            glowColor: isFinal ? targetHex : undefined,
+          });
+        });
+
+        spawnFloatingBadge({
+          x: targetPos.x,
+          y: isMe ? targetPos.y - 74 : targetPos.y - 24,
+          text: `+${total}`,
+          color: targetHex,
+          borderColor: '#FFFFFF',
+        });
+
+        soundFX.drawPenalty(total);
+        flashExpression(data.victimId, 'panicked', 2000);
+        flashBubble(data.victimId, `+${total}!`, 1700);
+        shakeSeat(data.victimId, 720);
+        if (total >= 4) triggerShake('heavy');
+        else if (total >= 2) triggerShake('light');
+      }, 60);
+    },
+    [spawnFlyingCard, spawnFloatingBadge, flashExpression, flashBubble, shakeSeat, triggerShake]
   );
 
   // Host commit & broadcast helper
@@ -947,8 +1063,10 @@ export default function App() {
     setPingMs(null);
     setRoulette(null);
     setShowdown(null);
+    pendingChallengeDrawsRef.current = [];
     setFlyingCards([]);
     setBeams([]);
+    setFloatingBadges([]);
     setPlayerExpressions({});
     setSpeechBubbles({});
     setShakingPlayerIds(new Set());
@@ -1013,6 +1131,8 @@ export default function App() {
   // Bot AI driver loop (only runs on Host / Offline!)
   useEffect(() => {
     if (role === 'client') return;
+    // Let Challenge Showdown & Roulette animations finish cleanly before the next bot moves
+    if (showdown || roulette) return;
     const st = hostStateRef.current;
     if (!st || st.phase !== 'playing') return;
 
@@ -1067,7 +1187,7 @@ export default function App() {
     }, delay);
 
     return () => window.clearTimeout(timer);
-  }, [view, role, dispatchHostAction]);
+  }, [view, role, showdown, roulette, dispatchHostAction]);
 
   // Turn timer enforcement (Host only) — also unblocks stuck pendingAction if a player goes AFK/disconnects
   const lastBeepSecRef = useRef<number>(-1);
@@ -1317,7 +1437,7 @@ export default function App() {
       )}
 
       {/* Victory / Round Summary Modal */}
-      {showGameTable && !showdown && (view.phase === 'round_end' || view.phase === 'game_over') && view.roundResult && (
+      {showGameTable && !showdown && !roulette && (view.phase === 'round_end' || view.phase === 'game_over') && view.roundResult && (
         <VictoryModal
           result={view.roundResult}
           isMatchOver={view.phase === 'game_over'}
@@ -1328,12 +1448,14 @@ export default function App() {
       )}
 
       {/* Coordinate-tracked flying cards & neon beams layer */}
-      <TableAnimations flyingCards={flyingCards} beams={beams} />
+      <TableAnimations flyingCards={flyingCards} beams={beams} floatingBadges={floatingBadges} />
 
       {/* Cinematic VFX Layer */}
       <CinematicFX
         banner={banner}
         roulette={roulette}
+        fastMode={fastMode}
+        onRouletteComplete={handleRouletteComplete}
         mythicFlash={mythicFlash}
         noUFlash={noUFlash}
         flipFlash={flipFlash}
@@ -1343,7 +1465,7 @@ export default function App() {
       <ChallengeShowdown
         data={showdown}
         fastMode={fastMode}
-        onComplete={() => setShowdown(null)}
+        onComplete={handleShowdownComplete}
       />
 
       {/* Export Project .ZIP Modal */}
