@@ -133,6 +133,10 @@ export default function App() {
   const shakeEnabledRef = useRef(shakeEnabled);
   shakeEnabledRef.current = shakeEnabled;
   const fastModeRef = useRef(fastMode);
+  const showdownOpenRef = useRef(false);
+  showdownOpenRef.current = Boolean(showdown);
+  const rouletteOpenRef = useRef(false);
+  rouletteOpenRef.current = Boolean(roulette);
   fastModeRef.current = fastMode;
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
@@ -808,6 +812,11 @@ export default function App() {
         }
         return;
       }
+      if (action.type === 'START_GAME' || action.type === 'NEXT_ROUND') {
+        pendingChallengeDrawsRef.current = [];
+        setShowdown(null);
+        setRoulette(null);
+      }
       commitHostState(res.state, res.events);
     },
     [commitHostState, showBanner]
@@ -1198,6 +1207,7 @@ export default function App() {
   useEffect(() => {
     if (!view || view.phase !== 'playing' || view.rules.turnTimerSec <= 0) return;
     const interval = window.setInterval(() => {
+      if (showdownOpenRef.current || rouletteOpenRef.current) return;
       const elapsed = Math.floor((Date.now() - view.turnStartedAt) / 1000);
       const left = view.rules.turnTimerSec - elapsed;
       if (left <= 5 && left > 0 && left !== lastBeepSecRef.current) {
@@ -1389,6 +1399,8 @@ export default function App() {
           subtitle={
             pa.purpose === 'roulette_victim'
               ? 'Nọc sẽ lật liên tục tới khi trúng màu bạn chọn (Wild không tính).'
+              : pa.purpose === 'wild' && pa.afterDraw
+              ? `Lưu ý: Challenge xét theo màu CŨ trên bàn (${COLOR_LABELS_VI[view.activeColor]}), không phải màu mới bạn chọn.`
               : undefined
           }
           onSelect={(color: ActiveColor) => dispatchAction({ type: 'CHOOSE_COLOR', playerId: myIdRef.current, color })}

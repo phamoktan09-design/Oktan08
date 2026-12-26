@@ -204,7 +204,7 @@ export const ChallengeModal: React.FC<{
           Đối chất +{penalty} của {accusedName}?
         </h2>
         <p className="mt-2 text-xs leading-relaxed text-white/80">
-          Nếu {accusedName} vẫn còn lá màu{' '}
+          Luật Challenge xét theo màu <strong>CŨ trên bàn</strong> trước khi đánh +{penalty} (không tính màu mới vừa đổi). Nếu {accusedName} vẫn còn lá màu{' '}
           <strong style={{ color: COLOR_HEX[prevColor] }}>{COLOR_LABELS_VI[prevColor]}</strong> trên tay → họ bị bắt quả tang và rút +{penalty}! Nếu trong sạch → bạn chịu phạt <strong>+{penalty + 2}</strong> và mất lượt!
         </p>
         <div className="mt-5 grid grid-cols-2 gap-3">

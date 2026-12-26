@@ -122,7 +122,7 @@ export const ChallengeShowdown: React.FC<{
             Showdown thách đấu · {data.challengerName} vs {data.accusedName}
           </div>
           <div className="mt-0.5 flex items-center justify-center gap-2 text-xs text-white/80">
-            <span>Tìm màu phạm luật:</span>
+            <span>Màu cũ trước khi đánh:</span>
             <span
               className="inline-block h-3 w-3 rounded-full border border-white"
               style={{ backgroundColor: COLOR_HEX[data.prevColor] }}

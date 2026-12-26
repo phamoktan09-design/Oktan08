@@ -264,7 +264,21 @@ export function runAllSelfTests(): SuiteSummary {
         assert(s.pendingDraw?.amount === 10, 'NO U phải giữ nguyên stack +10');
         assert(s.currentPlayerIndex === 0, 'NO U phải phản thẳng về p0');
         assert(s.activeColor === 'yellow', 'NO U phải đổi màu sang Vàng');
-        return 'Dội nguyên +10 về kẻ đánh và đổi sang Vàng';
+
+        // Regression: playing wild_no_u as LAST card WITHOUT chosenColor (human UI flow) must end round after picking color!
+        let sLast = makeBaseState(rules, 2);
+        resetHandsForTest(
+          sLast,
+          [[setCard('nou_last', 'wild', 'wild_no_u')], [setCard('opp_a', 'blue', 'number', 2), setCard('opp_b', 'green', 'number', 3)]],
+          setCard('top2', 'red', 'number', 4),
+          'red'
+        );
+        sLast = applyAction(sLast, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'nou_last' }).state;
+        assert(sLast.pendingAction?.type === 'choose_color', 'NO U lá cuối phải cho chọn màu');
+        sLast = applyAction(sLast, { type: 'CHOOSE_COLOR', playerId: 'p0', color: 'green' }).state;
+        assert(sLast.phase === 'round_end' || sLast.phase === 'game_over', 'NO U lá cuối sau khi chọn màu phải kết thúc ván');
+        assert(sLast.roundResult?.winnerId === 'p0', 'p0 phải là người thắng ván');
+        return 'Dội nguyên +10, đổi màu & chốt thắng lá cuối NO U';
       },
     },
     {
@@ -308,7 +322,7 @@ export function runAllSelfTests(): SuiteSummary {
           'Tay >12 lá phải giới hạn hiển thị 12 lá và luôn kèm lá phạm luật'
         );
 
-        // Innocent case (NO red card)
+        // Innocent when holding ONLY the NEWLY CHOSEN color (not prevColor), two-step flow!
         let s2 = makeBaseState(rules, 2);
         resetHandsForTest(
           s2,
@@ -319,14 +333,54 @@ export function runAllSelfTests(): SuiteSummary {
           setCard('r5', 'red', 'number', 5),
           'red'
         );
-        s2 = applyAction(s2, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w4', chosenColor: 'green' }).state;
-        assert(s2.pendingAction?.type === 'challenge_w4' && s2.pendingAction.guilty === false, 'Không có màu đỏ là hợp lệ');
+        s2 = applyAction(s2, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w4' }).state;
+        s2 = applyAction(s2, { type: 'CHOOSE_COLOR', playerId: 'p0', color: 'green' }).state;
+        assert(s2.pendingAction?.type === 'challenge_w4' && s2.pendingAction.guilty === false, 'Cầm lá màu mới chọn (Xanh lá) nhưng KHÔNG có màu cũ (Đỏ) vẫn hợp lệ');
         const innRes = applyAction(s2, { type: 'CHALLENGE_W4', playerId: 'p1', challenge: true });
         s2 = innRes.state;
         const innReveal = innRes.events.find((e) => e.type === 'CHALLENGE_REVEAL');
         assert(innReveal && !innReveal.guilty && innReveal.offendingCardIds.length === 0, 'CHALLENGE_REVEAL trong sạch không có lá phạm luật');
         assert(s2.players[1].hand.length === 8, `Bắt oan phải rút +6 (2+6=8), nhận ${s2.players[1].hand.length}`);
-        return 'Đánh láo +4, bắt oan +6 & CHALLENGE_REVEAL (tối đa 12 lá) chuẩn';
+
+        // Self-consistency guard: even if pa.guilty were stale/false, accused STILL caught if matching prevColor card is in hand!
+        let sGuard = makeBaseState(rules, 2);
+        resetHandsForTest(
+          sGuard,
+          [
+            [setCard('w4g', 'wild', 'wild_draw4', undefined, 4), setCard('r9g', 'red', 'number', 9)],
+            [setCard('b1g', 'blue', 'number', 1)],
+          ],
+          setCard('r5g', 'red', 'number', 5),
+          'red'
+        );
+        sGuard = applyAction(sGuard, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w4g' }).state;
+        sGuard = applyAction(sGuard, { type: 'CHOOSE_COLOR', playerId: 'p0', color: 'yellow' }).state;
+        if (sGuard.pendingAction?.type === 'challenge_w4') {
+          sGuard.pendingAction.guilty = false; // simulate stale flag
+        }
+        const guardRes = applyAction(sGuard, { type: 'CHALLENGE_W4', playerId: 'p1', challenge: true });
+        const guardRev = guardRes.events.find((e) => e.type === 'CHALLENGE_REVEAL');
+        assert(guardRev && guardRev.guilty && guardRev.offendingCardIds.includes('r9g'), 'CHALLENGE_W4 phải tự đối chiếu tay bài thật để không bao giờ minh oan nhầm');
+        assert(guardRes.state.players[0].hand.length === 5, 'Người đánh láo vẫn phải rút +4');
+
+        // Small drawPile + discard reshuffle still delivers full +6 wrong-challenge penalty
+        let sResh = makeBaseState(rules, 2);
+        resetHandsForTest(
+          sResh,
+          [
+            [setCard('w4r', 'wild', 'wild_draw4', undefined, 4), setCard('g7r', 'green', 'number', 7)],
+            [setCard('b1r', 'blue', 'number', 1)],
+          ],
+          setCard('r5r', 'red', 'number', 5),
+          'red'
+        );
+        sResh.drawPile = [setCard('dr_a', 'yellow', 'number', 1)];
+        sResh.discardPile = [...Array.from({ length: 8 }, (_, i) => setCard(`disc_${i}`, 'blue', 'number', i)), setCard('r5r', 'red', 'number', 5)];
+        sResh.deckTotalCount = countTotalCards(sResh);
+        sResh = applyAction(sResh, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'w4r', chosenColor: 'green' }).state;
+        sResh = applyAction(sResh, { type: 'CHALLENGE_W4', playerId: 'p1', challenge: true }).state;
+        assert(sResh.players[1].hand.length === 7, `Nọc cạn có bài bỏ vẫn phải xào lại rút đủ +6 (1+6=7), nhận ${sResh.players[1].hand.length}`);
+        return 'Đánh láo +4, bắt oan +6, xào nọc cạn & đối chiếu thật tay bài chuẩn';
       },
     },
     {

@@ -963,6 +963,7 @@ function resolveAfterCardPlay(
       state.activeColor = color;
       events.push({ type: 'COLOR_CHANGED', color, playerId: caster.id });
       if (canChallengeThis) {
+        state.turnStartedAt = Date.now();
         state.pendingAction = {
           type: 'challenge_w4',
           challengerId: victim.id,
@@ -983,8 +984,8 @@ function resolveAfterCardPlay(
     }
 
     if (canChallengeThis) {
-      // Save challenge info via pendingDraw temporarily? Better: pick color first and store flag in next step
       state.pendingDraw = null;
+      state.turnStartedAt = Date.now();
       state.pendingAction = {
         type: 'choose_color',
         playerId: caster.id,
@@ -992,12 +993,7 @@ function resolveAfterCardPlay(
         purpose: 'wild',
         afterDraw: val,
         nextVictimId: victim.id,
-        // We encode challenge check in choose_color handler when rules allow!
-        // Using negative sentinel? No, let's attach prevColor check cleanly right here by reading state.
       };
-      // Store temporary challenge meta cleanly in pendingAction? Let's check directly:
-      // Actually handleChooseColor can re-read `hadMatchingColorBeforePlay` from a field?
-      // Better: pick color cleanly with an inline auto-fallback only if chosenColor provided, else attach `challenge_w4` right after choose_color via a tiny helper flag:
       (state.pendingAction as { _challengePrevColor?: ActiveColor; _challengeGuilty?: boolean })._challengePrevColor = prevActiveColor;
       (state.pendingAction as { _challengePrevColor?: ActiveColor; _challengeGuilty?: boolean })._challengeGuilty = hadMatchingColorBeforePlay;
       return;
@@ -1019,6 +1015,7 @@ function resolveAfterCardPlay(
     const nextIdx = getNextAliveIndex(state, casterIdx, 1);
     const victim = state.players[nextIdx];
     if (checkWinConditions(state, events)) return;
+    state.turnStartedAt = Date.now();
     state.pendingAction = {
       type: 'choose_color',
       playerId: victim.id,
@@ -1559,6 +1556,7 @@ export function applyAction(state: GameState, action: GameAction, rng: RNG = Mat
     }
 
     if (pa.purpose === 'stack_wild' && pa.nextVictimId) {
+      if (checkWinConditions(next, events)) return { state: next, events };
       const victimIdx = getPlayerIndexById(next, pa.nextVictimId);
       next.currentPlayerIndex = victimIdx >= 0 ? victimIdx : getNextAliveIndex(next, next.currentPlayerIndex, 1);
       next.turnNumber += 1;
@@ -1568,6 +1566,7 @@ export function applyAction(state: GameState, action: GameAction, rng: RNG = Mat
     }
 
     if (meta._challengePrevColor && pa.nextVictimId && pa.afterDraw) {
+      next.turnStartedAt = Date.now();
       next.pendingAction = {
         type: 'challenge_w4',
         challengerId: pa.nextVictimId,
@@ -1580,6 +1579,7 @@ export function applyAction(state: GameState, action: GameAction, rng: RNG = Mat
       return { state: next, events };
     }
 
+    if (checkWinConditions(next, events)) return { state: next, events };
     const aliveCount = getAlivePlayers(next).length;
     passTurn(next, pa.isReverse && aliveCount === 2 ? 2 : 1, events);
     return { state: next, events };
@@ -1634,6 +1634,7 @@ export function applyAction(state: GameState, action: GameAction, rng: RNG = Mat
       events.push({ type: 'DRAWN_TOGETHER_LINKED', playerA: pa.firstTargetId, playerB: target.id });
       const pA = getPlayerById(next, pa.firstTargetId);
       pushLog(next, `${pA?.name ?? 'A'} và ${target.name} bị liên kết Drawn Together!`);
+      if (checkWinConditions(next, events)) return { state: next, events };
       passTurn(next, 1, events);
       return { state: next, events };
     }
@@ -1664,9 +1665,12 @@ export function applyAction(state: GameState, action: GameAction, rng: RNG = Mat
     const fullHand = accused.hand.slice();
     const matching = fullHand.filter((c) => getActiveFace(c, next.side).color === pa.prevColor);
     const nonMatching = fullHand.filter((c) => getActiveFace(c, next.side).color !== pa.prevColor);
+    // Always verify guilt directly against the accused player's actual remaining hand and prevColor
+    // so the verdict, penalty, and revealed offending cards can never diverge.
+    const isGuilty = matching.length > 0;
     const maxReveal = 12;
     let revealedCards: Card[];
-    if (pa.guilty && matching.length > 0) {
+    if (isGuilty) {
       const keepMatching = matching.slice(0, maxReveal);
       const room = Math.max(0, maxReveal - keepMatching.length);
       // Put non-matching first so the offending card dramatically reveals near the end!
@@ -1674,11 +1678,11 @@ export function applyAction(state: GameState, action: GameAction, rng: RNG = Mat
     } else {
       revealedCards = fullHand.slice(0, maxReveal);
     }
-    const offendingCardIds = pa.guilty ? matching.slice(0, maxReveal).map((c) => c.id) : [];
+    const offendingCardIds = isGuilty ? matching.slice(0, maxReveal).map((c) => c.id) : [];
     const totalHandCount = fullHand.length;
     const hiddenCount = Math.max(0, totalHandCount - revealedCards.length);
 
-    if (pa.guilty) {
+    if (isGuilty) {
       // Caught bluffing! Accused draws penalty, challenger keeps turn!
       events.push({
         type: 'CHALLENGE_REVEAL',
@@ -2032,6 +2036,7 @@ export function applyAction(state: GameState, action: GameAction, rng: RNG = Mat
           next.activeColor = action.chosenColor;
           events.push({ type: 'COLOR_CHANGED', color: action.chosenColor, playerId: currentPlayer.id });
           if (canChallengeThis) {
+            next.turnStartedAt = Date.now();
             next.pendingAction = {
               type: 'challenge_w4',
               challengerId: victim.id,
@@ -2051,6 +2056,7 @@ export function applyAction(state: GameState, action: GameAction, rng: RNG = Mat
         }
 
         if (canChallengeThis) {
+          next.turnStartedAt = Date.now();
           next.pendingAction = {
             type: 'choose_color',
             playerId: currentPlayer.id,
